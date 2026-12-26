@@ -102,8 +102,10 @@ Check these before upgrading an existing deployment:
   replaced by the parameter value.
 - `storage-account` declares Microsoft-managed encryption. An account that was switched to a
   customer-managed key outside this template is reset to Microsoft-managed keys on redeploy.
-- `requireInfrastructureEncryption` cannot be changed after the storage account is created. The module only sends it when it
-  is on: a deployment to an account that was created without it fails otherwise, and what-if does not show that.
+- `requireInfrastructureEncryption` cannot be changed after the storage account is created, and Azure also refuses a
+  deployment that leaves it out where the account has `false`, or the other way round. What-if does not show that. Look it up
+  with `az storage account show --query encryption.requireInfrastructureEncryption` and pass the parameter only when that
+  prints a value.
 
 `.sonarcloud.properties` limits SonarQube Cloud to the module library; `.ai/` is not analysed.
 
