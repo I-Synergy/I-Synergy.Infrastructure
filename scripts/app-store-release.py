@@ -35,7 +35,6 @@ Usage:
 """
 
 import argparse
-import base64
 import json
 import os
 import subprocess
@@ -46,15 +45,13 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from store_common import b64url, normalize_pem, read_text, workspace_path
+
 ASC_API = "https://api.appstoreconnect.apple.com/v1"
 PLATFORMS = {"ios": "IOS", "maccatalyst": "MAC_OS"}
 
 
 # ── JWT (ES256) ───────────────────────────────────────────────────────────────
-
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
 
 def _der_to_raw_ec_sig(der: bytes) -> bytes:
     """
@@ -86,35 +83,17 @@ def _der_to_raw_ec_sig(der: bytes) -> bytes:
     return r + s
 
 
-def _normalize_pem(key_pem: str) -> str:
-    """
-    Reconstruct a well-formed PEM from key content that may have been mangled
-    by CI variable storage (literal \\n escapes, spaces instead of newlines,
-    or the entire key on a single line).
-    """
-    key_pem      = key_pem.replace("\\n", "\n")
-    begin_marker = "-----BEGIN PRIVATE KEY-----"
-    end_marker   = "-----END PRIVATE KEY-----"
-    start = key_pem.find(begin_marker)
-    stop  = key_pem.find(end_marker)
-    if start == -1 or stop == -1:
-        raise ValueError("Key content is missing PEM markers")
-    b64    = "".join(key_pem[start + len(begin_marker):stop].split())
-    chunks = [b64[i:i + 64] for i in range(0, len(b64), 64)]
-    return f"{begin_marker}\n" + "\n".join(chunks) + f"\n{end_marker}\n"
-
-
 def make_jwt(key_id: str, issuer_id: str, key_pem: str) -> str:
     now           = int(time.time())
-    header        = _b64url(json.dumps({"alg": "ES256", "kid": key_id, "typ": "JWT"},
+    header        = b64url(json.dumps({"alg": "ES256", "kid": key_id, "typ": "JWT"},
                                         separators=(",", ":")).encode())
-    payload       = _b64url(json.dumps({"iss": issuer_id, "iat": now, "exp": now + 1200,
+    payload       = b64url(json.dumps({"iss": issuer_id, "iat": now, "exp": now + 1200,
                                          "aud": "appstoreconnect-v1"},
                                         separators=(",", ":")).encode())
     signing_input = f"{header}.{payload}"
 
     with tempfile.NamedTemporaryFile(suffix=".p8", mode="w", delete=False) as f:
-        f.write(_normalize_pem(key_pem))
+        f.write(normalize_pem(key_pem))
         key_path = f.name
     try:
         result = subprocess.run(
@@ -128,7 +107,7 @@ def make_jwt(key_id: str, issuer_id: str, key_pem: str) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"openssl dgst failed: {result.stderr.decode().strip()}")
 
-    sig = _b64url(_der_to_raw_ec_sig(result.stdout))
+    sig = b64url(_der_to_raw_ec_sig(result.stdout))
     return f"{signing_input}.{sig}"
 
 
@@ -178,28 +157,13 @@ def get_all(path: str, token: str) -> list:
 
 # ── Metadata loading ──────────────────────────────────────────────────────────
 
-def _workspace_path(value: str, label: str) -> Path:
-    """An existing path from the command line, which must be inside the current directory."""
-    root = Path.cwd().resolve()
-    path = (root / value).resolve()
-    if not path.is_relative_to(root):
-        sys.exit(f"{label} is outside {root}: {value}")
-    if not path.exists():
-        sys.exit(f"{label} not found: {value}")
-    return path
-
-
-def _read_text(path: Path):
-    return path.read_text(encoding="utf-8").strip() or None if path.exists() else None
-
-
 FIELDS = ("name", "subtitle", "description", "keywords", "support_url",
           "promotional_text", "release_notes")
 
 
 def load_locales(metadata_dir: Path) -> dict:
     return {
-        folder.name: {field: _read_text(folder / f"{field}.txt") for field in FIELDS}
+        folder.name: {field: read_text(folder / f"{field}.txt") for field in FIELDS}
         for folder in sorted(metadata_dir.iterdir())
         if folder.is_dir() and folder.name != "screenshots"
     }
@@ -464,13 +428,13 @@ def parse_args():
 def main():
     args = parse_args()
     platform = PLATFORMS[args.platform]
-    metadata_dir = _workspace_path(args.metadata_dir, "Metadata directory")
+    metadata_dir = workspace_path(args.metadata_dir, "Metadata directory")
     locales = load_locales(metadata_dir)
     if not locales:
         sys.exit(f"No locale directories found under {metadata_dir}")
     print(f"Locales: {', '.join(locales)}")
     if args.release_notes:
-        notes = _read_text(_workspace_path(args.release_notes, "Release notes"))
+        notes = read_text(workspace_path(args.release_notes, "Release notes"))
         for meta in locales.values():
             meta["release_notes"] = notes
 

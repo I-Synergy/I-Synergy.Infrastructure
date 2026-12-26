@@ -12,28 +12,32 @@ the previous full release. Running it again only adds what is new.
 --targets holds one line for each target, "<job>: <name in the release>". --results holds the "needs" of the calling workflow
 as JSON; only targets whose job succeeded count. Without a target that succeeded there is no release.
 
-Needs the gh command, GH_TOKEN with contents: write, and GH_REPO.
+Needs GH_TOKEN with contents: write; GitHub Actions sets the other variables.
 """
 
 import argparse
 import json
+import os
 import re
-import subprocess
 import sys
+import urllib.error
+import urllib.request
 
 LABELS = {"test": "**On the test track:** ", "live": "**Released to:** "}
 
 
 def api(path: str, method: str = "GET", body: dict | None = None, missing_ok: bool = False):
-    command = ["gh", "api", "--method", method, f"repos/{{owner}}/{{repo}}/{path}"]
-    if body is not None:
-        command += ["--input", "-"]
-    result = subprocess.run(command, input=json.dumps(body) if body is not None else None, capture_output=True, text=True)
-    if result.returncode != 0:
-        if missing_ok and "HTTP 404" in result.stderr:
+    request = urllib.request.Request(
+        f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/{path}", method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(request) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        if missing_ok and error.code == 404:
             return None
-        sys.exit(f"::error::{method} {path}: {result.stderr.strip()}")
-    return json.loads(result.stdout) if result.stdout.strip() else None
+        sys.exit(f"::error::{method} {path}: HTTP {error.code} {error.read().decode(errors='replace')}")
 
 
 def reached(targets: str, results: str) -> list[str]:

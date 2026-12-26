@@ -16,13 +16,13 @@ keychain="$RUNNER_TEMP/apple-ci.keychain-db"
 login_keychain="$HOME/Library/Keychains/login.keychain-db"
 profiles="$HOME/Library/MobileDevice/Provisioning Profiles"
 
-if [ "${1:-}" = remove ]; then
+if [[ "${1:-}" = remove ]]; then
   security list-keychains -d user -s "$login_keychain"
   security delete-keychain "$keychain" 2>/dev/null || true
   rm -f "$profiles"/ci-signing.*
   exit 0
 fi
-[ "${1:-}" = install ] || { echo "usage: $0 install|remove" >&2; exit 2; }
+[[ "${1:-}" = install ]] || { echo "usage: $0 install|remove" >&2; exit 2; }
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -35,21 +35,22 @@ security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 
 import_certificate() {
-  printf '%s' "$1" | base64 -D > "$work/cert.p12"
-  security import "$work/cert.p12" -P "$2" -A -t cert -f pkcs12 -k "$keychain"
+  local certificate="$1" certificate_password="$2"
+  printf '%s' "$certificate" | base64 -D > "$work/cert.p12"
+  security import "$work/cert.p12" -P "$certificate_password" -A -t cert -f pkcs12 -k "$keychain"
 }
 # The quoted names of the certificates with a private key; without -v, so the names also show when a chain is incomplete.
 identities() { security find-identity "$keychain" | sed -n 's/^ *[0-9]*) [0-9A-F]* "\(.*\)".*/\1/p' | sort -u; }
 
 import_certificate "$DISTRIBUTION_CERT" "$DISTRIBUTION_CERT_PASSWORD"
-if [ -n "${INSTALLER_CERT:-}" ]; then
+if [[ -n "${INSTALLER_CERT:-}" ]]; then
   import_certificate "$INSTALLER_CERT" "$INSTALLER_CERT_PASSWORD"
 fi
 security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
 security list-keychains -d user -s "$keychain" "$login_keychain"
 
 codesign_key="$(identities | grep -vi installer | head -1 || true)"
-[ -n "$codesign_key" ] || { echo "::error::The distribution certificate holds no signing identity."; exit 1; }
+[[ -n "$codesign_key" ]] || { echo "::error::The distribution certificate holds no signing identity."; exit 1; }
 echo "Signing identity: $codesign_key"
 
 printf '%s' "$PROFILE" | base64 -D > "$work/profile"
@@ -65,9 +66,9 @@ cp "$work/profile" "$profiles/ci-signing.$PROFILE_EXTENSION"
   echo "CODESIGN_PROVISION=$provision"
 } >> "$GITHUB_ENV"
 
-if [ -n "${INSTALLER_CERT:-}" ]; then
+if [[ -n "${INSTALLER_CERT:-}" ]]; then
   installer_key="$(identities | grep -i installer | head -1 || true)"
-  [ -n "$installer_key" ] || { echo "::error::The installer certificate holds no installer identity."; exit 1; }
+  [[ -n "$installer_key" ]] || { echo "::error::The installer certificate holds no installer identity."; exit 1; }
   echo "Installer identity: $installer_key"
   echo "INSTALLER_KEY=$installer_key" >> "$GITHUB_ENV"
 fi
