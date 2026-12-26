@@ -13,7 +13,7 @@
 // The `./modules/*` references below are the in-repo form, so this file always builds and can be
 // converged here. To consume the library from another project, publish it
 // (scripts/publish-modules.ps1) and reference the registry form instead:
-//   module api 'br:<registry alias>:app-service-container:<version>' = { ... }
+//   module api 'br/<registry alias>:app-service-container:<version>' = { ... }
 targetScope = 'subscription'
 
 @description('Everything this application needs.')

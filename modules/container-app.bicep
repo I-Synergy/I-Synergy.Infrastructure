@@ -1,6 +1,6 @@
 // Container App on an existing environment.
 //
-// Published to `br:<registry alias>:container-app:<version>`.
+// Published to `br/<registry alias>:container-app:<version>`.
 //
 // The three probes and the explicit `traffic` entry are not optional detail: without `traffic` the
 // platform decides where requests go, and a single-revision rollout should never be left to a

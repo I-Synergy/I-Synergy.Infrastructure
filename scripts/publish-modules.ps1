@@ -1,11 +1,10 @@
 param(
-    # Name of the Azure container registry, without the domain. Required unless -SkipPublish is set.
-    [string]$RegistryName = '',
+    # Registry and path that receive the modules, for example ghcr.io/<owner>/bicep or
+    # <name>.azurecr.io/bicep. Required unless -SkipPublish is set.
+    [string]$Registry = '',
 
-    # Host of that registry. Defaults to <RegistryName>.azurecr.io.
-    [string]$RegistryHost = '',
-
-    [string]$ModulePath = 'bicep',
+    # Module alias in the generated entry file and its bicepconfig.json.
+    [string]$Alias = 'shared',
 
     [Parameter(Mandatory = $true)]
     [string]$Version,
@@ -20,18 +19,22 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if ([string]::IsNullOrWhiteSpace($RegistryName)) {
+if ([string]::IsNullOrWhiteSpace($Registry)) {
     if (-not $SkipPublish) {
-        throw 'RegistryName is required to publish. Pass -RegistryName, or -SkipPublish to only build.'
+        throw 'Registry is required to publish. Pass -Registry, or -SkipPublish to only build.'
     }
 
     # A build without publishing still writes dist/, so it needs a placeholder registry.
-    $RegistryName = 'example'
+    $Registry = 'registry.example.com/bicep'
 }
 
-if ([string]::IsNullOrWhiteSpace($RegistryHost)) {
-    $RegistryHost = "$RegistryName.azurecr.io"
+# Registries only accept lower case, while the name of a GitHub owner may hold capitals.
+$registryHost, $modulePath = $Registry.ToLowerInvariant().Split('/', 2)
+if ([string]::IsNullOrWhiteSpace($modulePath)) {
+    throw "Registry must hold a path, for example ghcr.io/<owner>/bicep; got '$Registry'."
 }
+
+$isAzure = $registryHost.EndsWith('.azurecr.io')
 
 # scripts/ -> repository root
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -53,7 +56,7 @@ if ($modules.Count -eq 0) {
     throw "No modules found in $modulesDirectory"
 }
 
-Write-Host "Modules: $($modules.Count), version $Version, target br:$RegistryHost/$ModulePath"
+Write-Host "Modules: $($modules.Count), version $Version, target br:$registryHost/$modulePath"
 
 # Build first so a broken module never reaches the registry.
 foreach ($module in $modules) {
@@ -64,33 +67,67 @@ foreach ($module in $modules) {
     }
 }
 
-if (-not $SkipPublish) {
+if (-not $SkipPublish -and $isAzure) {
     # Bicep publish authenticates with the Azure CLI's credentials; the identity needs AcrPush on
     # the registry. `az acr login` is not required but makes a missing role fail early and clearly.
-    Write-Host "Authenticating to $RegistryName"
-    az acr login --name $RegistryName
+    $registryName = $registryHost.Split('.')[0]
+    Write-Host "Authenticating to $registryName"
+    az acr login --name $registryName
     if ($LASTEXITCODE -ne 0) {
-        throw "az acr login failed for $RegistryName. The current identity needs AcrPush on the registry."
+        throw "az acr login failed for $registryName. The current identity needs AcrPush on the registry."
     }
 
     foreach ($module in $modules) {
         $name = [System.IO.Path]::GetFileNameWithoutExtension($module.Name)
 
         if ($SkipExisting) {
-            $existingTags = az acr repository show-tags --name $RegistryName --repository "$ModulePath/$name" -o tsv 2>$null
+            $existingTags = az acr repository show-tags --name $registryName --repository "$modulePath/$name" -o tsv 2>$null
             if ($LASTEXITCODE -eq 0 -and $existingTags -and (($existingTags -split "`r?`n") -contains $Version)) {
                 Write-Host "Skipping $name $Version (already published)"
                 continue
             }
         }
 
-        $target = "br:${RegistryHost}/${ModulePath}/${name}:$Version"
+        $target = "br:${registryHost}/${modulePath}/${name}:$Version"
 
         Write-Host "Publishing $($module.Name) -> $target"
         az bicep publish --file $module.FullName --target $target --force
         if ($LASTEXITCODE -ne 0) {
             throw "az bicep publish failed for $name"
         }
+    }
+}
+elseif (-not $SkipPublish) {
+    # Any other registry needs the experimental Bicep feature ociEnabled. It is on for this copy only, so publishing to
+    # Azure keeps using the stable route. Bicep signs in with DOCKER_REGISTRY, DOCKER_USERNAME and DOCKER_PASSWORD, or
+    # with an earlier `docker login`.
+    $staging = Join-Path ([System.IO.Path]::GetTempPath()) "bicep-modules-$([guid]::NewGuid())"
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    try {
+        Copy-Item -Path (Join-Path $modulesDirectory '*') -Destination $staging -Recurse
+        Set-Content -Path (Join-Path $staging 'bicepconfig.json') -Value '{ "experimentalFeaturesEnabled": { "ociEnabled": true } }'
+
+        foreach ($module in $modules) {
+            $name = [System.IO.Path]::GetFileNameWithoutExtension($module.Name)
+            $target = "br:${registryHost}/${modulePath}/${name}:$Version"
+
+            Write-Host "Publishing $($module.Name) -> $target"
+            # Without --force, Bicep refuses a version that exists.
+            $output = bicep publish (Join-Path $staging $module.Name) --target $target 2>&1 | Out-String
+            if ($LASTEXITCODE -eq 0) {
+                continue
+            }
+
+            if ($SkipExisting -and $output -match 'already exists in registry') {
+                Write-Host "Skipping $name $Version (already published)"
+                continue
+            }
+
+            throw "bicep publish failed for ${name}: $output"
+        }
+    }
+    finally {
+        Remove-Item -Recurse -Force -Path $staging
     }
 }
 
@@ -105,13 +142,24 @@ foreach ($module in $modules) {
     $name = [System.IO.Path]::GetFileNameWithoutExtension($module.Name)
     $entryRegistry = $entryRegistry.Replace(
         "./modules/$name.bicep",
-        "br:${RegistryHost}/${ModulePath}/${name}:$Version"
+        "br/${Alias}:${name}:$Version"
     )
 }
 
 $entryRegistryPath = Join-Path $distDirectory 'main.bicep'
 Set-Content -Path $entryRegistryPath -Value $entryRegistry -NoNewline
 Write-Host "Wrote registry-referencing entry file: $entryRegistryPath"
+
+# The alias is the one place that names the registry. A project that wants another registry changes only this file.
+$configuration = Get-Content -Raw (Join-Path $repoRoot 'bicepconfig.json') | ConvertFrom-Json -AsHashtable
+$configuration.moduleAliases.br[$Alias] = [ordered]@{ registry = $registryHost; modulePath = $modulePath }
+if (-not $isAzure) {
+    $configuration.experimentalFeaturesEnabled = @{ ociEnabled = $true }
+}
+
+$configurationPath = Join-Path $distDirectory 'bicepconfig.json'
+$configuration | ConvertTo-Json -Depth 10 | Set-Content -Path $configurationPath
+Write-Host "Wrote registry alias '$Alias': $configurationPath"
 
 if (Test-Path $exampleParametersPath) {
     # The in-repo example points at ../main.bicep; next to the generated entry file it must point

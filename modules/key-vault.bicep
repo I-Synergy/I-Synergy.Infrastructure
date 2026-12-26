@@ -1,6 +1,6 @@
 // Key Vault with RBAC, soft delete and purge protection.
 //
-// Published to `br:<registry alias>:key-vault:<version>`.
+// Published to `br/<registry alias>:key-vault:<version>`.
 //
 // Shared by default: one vault per environment/domain is easier to govern than one per app. RBAC
 // authorization is on, so access is granted with role assignments on the vault's scope — this

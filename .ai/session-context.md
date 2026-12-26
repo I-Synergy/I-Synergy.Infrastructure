@@ -5,9 +5,10 @@
 ## Current State
 
 - Shared Bicep module library (12 modules), published as
-  `br:<registry>.azurecr.io/bicep/<module>:<version>`, date versions only (`yyyy.1MMdd.1HHmm`, UTC).
-- CI and release run on GitHub Actions (`.github/workflows/`). Release uses Azure OIDC.
-- SonarQube Cloud (`I-Synergy_I-Synergy.Infrastructure`) analyses only the module library (`.sonarcloud.properties`).
+  `ghcr.io/<owner>/bicep/<module>:<version>`, date versions only (`yyyy.1MMdd.1HHmm`, UTC). As long as the
+  repository variable `BICEP_REGISTRY` is set, also to that Azure registry, for projects that have not moved.
+- CI and release run on GitHub Actions (`.github/workflows/`). Publishing to Azure uses OIDC.
+- SonarQube Cloud (`I-Synergy_I-Synergy.Infrastructure2`) analyses only the module library (`.sonarcloud.properties`).
 - The AI template is on release 2026.11226.10657 (`.ai/ai.json`). The solution scaffold
   (`.ai/reference/templates/solution/`) is left out: this repository has no application.
 
@@ -18,4 +19,4 @@
   params, opt-in environment, hoisted for-expressions) are load-bearing. Do not "clean them up".
 - This repository is meant to be public. Never add names, ids, domains or secrets of an organization or a
   project: they belong in parameters, repository variables or the consuming project.
-- The release needs the repository variable `BICEP_REGISTRY`.
+- Registries outside Azure need the experimental Bicep feature `ociEnabled`; check it when raising the Bicep version.
