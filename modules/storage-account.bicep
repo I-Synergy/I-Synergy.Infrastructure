@@ -64,7 +64,8 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2025-08-01' = {
     minimumTlsVersion: minimumTlsVersion
     encryption: {
       keySource: 'Microsoft.Storage'
-      requireInfrastructureEncryption: requireInfrastructureEncryption
+      // Left out when it is off: Azure refuses the property, even with its own default, on an account that was created without it.
+      requireInfrastructureEncryption: requireInfrastructureEncryption ? true : null
       services: {
         blob: {
           enabled: true
