@@ -40,18 +40,25 @@ type roleAssignment = {
 @description('The roles to assign. A role that the identity already has on that scope, assigned in another way, makes the deployment fail: remove that assignment first.')
 param assignments roleAssignment[]
 
+var roleDefinitionType = 'Microsoft.Authorization/roleDefinitions'
+var appServicePlanItems = filter(assignments, item => item.scope == 'appServicePlan')
+var siteItems = filter(assignments, item => item.scope == 'site')
+var containerAppJobItems = filter(assignments, item => item.scope == 'containerAppJob')
+var containerRegistryItems = filter(assignments, item => item.scope == 'containerRegistry')
+var storageAccountItems = filter(assignments, item => item.scope == 'storageAccount')
+var applicationInsightsItems = filter(assignments, item => item.scope == 'applicationInsights')
+var frontDoorEndpointItems = filter(assignments, item => item.scope == 'frontDoorEndpoint')
+
 resource onResourceGroup 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for item in filter(assignments, item => item.scope == 'resourceGroup'): {
     name: guid(resourceGroup().id, principalId, item.role)
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var appServicePlanItems = filter(assignments, item => item.scope == 'appServicePlan')
 
 resource appServicePlan 'Microsoft.Web/serverfarms@2025-03-01' existing = [
   for item in appServicePlanItems: {
@@ -66,12 +73,10 @@ resource onAppServicePlan 'Microsoft.Authorization/roleAssignments@2022-04-01' =
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var siteItems = filter(assignments, item => item.scope == 'site')
 
 resource site 'Microsoft.Web/sites@2025-03-01' existing = [
   for item in siteItems: {
@@ -86,12 +91,10 @@ resource onSite 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var containerAppJobItems = filter(assignments, item => item.scope == 'containerAppJob')
 
 resource containerAppJob 'Microsoft.App/jobs@2025-01-01' existing = [
   for item in containerAppJobItems: {
@@ -106,12 +109,10 @@ resource onContainerAppJob 'Microsoft.Authorization/roleAssignments@2022-04-01' 
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var containerRegistryItems = filter(assignments, item => item.scope == 'containerRegistry')
 
 resource containerRegistry 'Microsoft.ContainerRegistry/registries@2025-04-01' existing = [
   for item in containerRegistryItems: {
@@ -126,12 +127,10 @@ resource onContainerRegistry 'Microsoft.Authorization/roleAssignments@2022-04-01
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var storageAccountItems = filter(assignments, item => item.scope == 'storageAccount')
 
 resource storageAccount 'Microsoft.Storage/storageAccounts@2025-08-01' existing = [
   for item in storageAccountItems: {
@@ -146,12 +145,10 @@ resource onStorageAccount 'Microsoft.Authorization/roleAssignments@2022-04-01' =
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var applicationInsightsItems = filter(assignments, item => item.scope == 'applicationInsights')
 
 resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = [
   for item in applicationInsightsItems: {
@@ -166,12 +163,10 @@ resource onApplicationInsights 'Microsoft.Authorization/roleAssignments@2022-04-
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
-
-var frontDoorEndpointItems = filter(assignments, item => item.scope == 'frontDoorEndpoint')
 
 resource frontDoorEndpoint 'Microsoft.Cdn/profiles/afdEndpoints@2025-06-01' existing = [
   for item in frontDoorEndpointItems: {
@@ -186,7 +181,7 @@ resource onFrontDoorEndpoint 'Microsoft.Authorization/roleAssignments@2022-04-01
     properties: {
       principalId: principalId
       principalType: principalType
-      roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', item.role)
+      roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
   }
 ]
