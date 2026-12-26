@@ -1,4 +1,4 @@
-# Release the Bicep module library.
+# Release the Bicep module library and the shared workflows.
 #
 # Versioning is date-based: yyyy.1MMdd.1HHmm (UTC), computed by
 # scripts/Set-VersionVariables.ps1. The same value becomes the registry version of every module
@@ -22,10 +22,13 @@ name: Release
 on:
   push:
     branches: [main]
-    # Only the modules are published. A change to the pipeline, the scripts, the entry file or the example makes no new
-    # version, and so no updates in the projects that use the modules. Start this workflow by hand to try out a change to it.
+    # What other repositories use: the modules, the shared workflows and the scripts of those workflows. A change to anything
+    # else makes no new version, and so no updates in the projects. Start this workflow by hand to try out a change to it.
     paths:
       - modules/**
+      - .github/workflows/publish-*.yml
+      - .github/workflows/release-*.yml
+      - scripts/google-play-upload.py
   workflow_dispatch:
 
 # No workflow-wide permissions: each job requests only what it needs.

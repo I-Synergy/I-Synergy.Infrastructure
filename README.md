@@ -1,8 +1,8 @@
 # I-Synergy.Infrastructure
 
 Shared Azure infrastructure as code: a versioned Bicep module library, published to GitHub Container
-Registry and consumed by any project, without a sign-in. Everything that differs per organization or
-project is a parameter.
+Registry and consumed by any project, without a sign-in. Next to it, shared GitHub workflows that publish
+an app in one standard way. Everything that differs per organization or project is a parameter.
 
 A new project writes **one settings file** and gets an App Service, a database, a container app,
 storage and the environment wiring — from modules that are reviewed once, pinned by version, and
@@ -31,8 +31,11 @@ scripts/publish-modules.ps1 build, publish, generate the registry-referencing en
 scripts/Test-Consumer.ps1   restore and build the published modules as a project would
 scripts/Set-VersionVariables.ps1 date-based version
 scripts/New-GitTag.ps1      create and push the release tag
+scripts/google-play-upload.py upload to Google Play, used by the shared Android workflows
 .github/workflows/ci.yml      build-only validation on every pull request and on main
 .github/workflows/release.yml date-based publish and tag on main
+.github/workflows/publish-android.yml shared: build an Android app and put it on a test track
+.github/workflows/release-android.yml shared: send a tested Android app to production
 ```
 
 ## Modules
@@ -81,8 +84,9 @@ passes through an existing connection string when it is false.
 
 ## Releasing and versioning
 
-Releases are automated by `.github/workflows/release.yml` on every push to `main` that changes a file in `modules`.
-A change to only the pipeline, the scripts or the example makes no new version.
+Releases are automated by `.github/workflows/release.yml` on every push to `main` that changes a module, a shared
+workflow or a script of a shared workflow. A change to anything else makes no new version. The modules and the
+workflows share one version.
 
 **Date-based versioning:** `yyyy.1MMdd.1HHmm` in UTC, computed by
 `scripts/Set-VersionVariables.ps1` (for example `2026.11115.11913`). The leading `1` keeps every
@@ -178,6 +182,46 @@ An organization that wants the modules in its own registry publishes them there 
 `scripts/publish-modules.ps1`. An Azure registry needs an authenticated Azure CLI for `az bicep restore`,
 also for builds and `what-if`.
 
+## Publishing apps
+
+The shared workflows hold the steps that are the same for every app. A project keeps one short workflow that says
+when to publish, sets the version and passes its own values. Each app store works in two stages: a test track first,
+and later the same build to production.
+
+| Target | Test track | Production |
+|---|---|---|
+| Android | `publish-android.yml`: builds, signs and uploads to the internal track of Google Play | `release-android.yml` |
+
+```yaml
+jobs:
+  android:
+    uses: I-Synergy/I-Synergy.Infrastructure/.github/workflows/publish-android.yml@<commit> # v<version>
+    with:
+      project: src/MyApp/MyApp.csproj
+      package-name: com.example.app
+      version: 2026.11225.11412
+      version-code: 62345678
+      upload: true
+      metadata: store/android
+      key-alias: ${{ vars.GooglePlayKeyAlias }}
+    secrets:
+      keystore: ${{ secrets.GooglePlayKeystoreBase64 }}
+      keystore-password: ${{ secrets.GooglePlayKeystorePassword }}
+      key-password: ${{ secrets.GooglePlayKeyPassword }}
+      service-account: ${{ secrets.GooglePlayServiceAccountKey }}
+```
+
+- **Pin a commit**, with the version behind it as a comment. The workflow gets the signing key, so a project must choose
+  itself when it takes a new version. Dependabot proposes updates.
+- **Pass secrets by name.** `secrets: inherit` works only inside one organization and passes more than is needed.
+- Without `upload` the bundle only stays with the run for seven days. Without the keystore the build is an unsigned test.
+- `metadata` holds a folder for each language, such as `en-US`, with `title.txt`, `short_description.txt`,
+  `full_description.txt` and `release_notes.txt`. `release-notes` names one file for all languages instead of the last one.
+  Only `release-android.yml` changes the store page.
+- The project needs a `global.json`, because the build takes its .NET SDK from there.
+- An upload that has started always finishes. A newer build stops an older one with the same goal on the same branch, through
+  the concurrency group `publish-build-android-<Test or Build only>-<ref>`.
+
 ## Conventions
 
 - **Never hard-code a secret.** Passwords and workspace keys are `@secure()` parameters supplied at
@@ -216,6 +260,7 @@ az bicep build-params --file examples/main.bicepparam --stdout > /dev/null
 - `az bicep build` over `main.bicep` and every `modules/*.bicep`
 - `az bicep build-params` over `examples/main.bicepparam`
 - `scripts/publish-modules.ps1 -Version 0.0.0 -SkipPublish` as an end-to-end dry run
+- `actionlint` over the workflows and a syntax check of the Python scripts
 
 It needs no Azure credentials, because the checked-in `main.bicep` references `./modules/*`.
 Restoring the generated `dist/main.bicep` (registry references) happens in the release, after publishing.

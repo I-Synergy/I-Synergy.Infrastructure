@@ -5,8 +5,10 @@
 ## Current State
 
 - Shared Bicep module library (12 modules), published as
-  `ghcr.io/<owner>/bicep/<module>:<version>`, date versions only (`yyyy.1MMdd.1HHmm`, UTC). As long as the
-  repository variable `BICEP_REGISTRY` is set, also to that Azure registry, for projects that have not moved.
+  `ghcr.io/<owner>/bicep/<module>:<version>`, date versions only (`yyyy.1MMdd.1HHmm`, UTC). The optional step to an
+  Azure registry is off: `BICEP_REGISTRY` and the Azure sign-in were removed.
+- Shared workflows for publishing apps (`publish-android.yml`, `release-android.yml`), described in README under
+  "Publishing apps". Other targets follow: iOS and macOS, Windows, app service, job, static web app.
 - CI and release run on GitHub Actions (`.github/workflows/`). Publishing to Azure uses OIDC.
 - SonarQube Cloud (`I-Synergy_I-Synergy.Infrastructure2`) analyses only the module library (`.sonarcloud.properties`).
 - The AI template is on release 2026.11226.10657 (`.ai/ai.json`). The solution scaffold

@@ -1,0 +1,76 @@
+# Shared workflow: sends a bundle that is already on a test track of Google Play to production and updates the store page.
+# It builds nothing. The caller decides when it runs and which version. See README.md, "Publishing apps".
+name: Release Android
+
+on:
+  workflow_call:
+    inputs:
+      package-name:
+        description: Package name in Google Play, for example com.example.app
+        type: string
+        required: true
+      version:
+        description: Version that people see, for example 2026.11225.11412
+        type: string
+        required: true
+      version-code:
+        description: Version number under which the bundle was uploaded
+        type: string
+        required: true
+      metadata:
+        description: Folder with a subfolder of store texts for each language
+        type: string
+        required: true
+      release-notes:
+        description: File with the release notes for every language. Without it, release_notes.txt of each language counts
+        type: string
+        default: ''
+    secrets:
+      service-account:
+        description: JSON text of the Google service account that may release
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release on Google Play
+    # Shared with publish-android.yml: Google Play rejects a change when another one was made in between.
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+      queue: max # A waiting release must not make place for a test upload.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The script comes from the same commit as this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Promote the tested bundle to production and update the store page
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.service-account }}
+          PACKAGE_NAME: ${{ inputs.package-name }}
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ inputs.version-code }}
+          METADATA: ${{ inputs.metadata }}
+          RELEASE_NOTES: ${{ inputs.release-notes }}
+        run: |
+          set -euo pipefail
+          python3 -u .shared/scripts/google-play-upload.py \
+            --service-account-json "$SERVICE_ACCOUNT" \
+            --package-name "$PACKAGE_NAME" \
+            --version-code "$VERSION_CODE" \
+            --track production \
+            --app-version "$VERSION" \
+            --metadata-dir "$METADATA" \
+            --release-notes "$RELEASE_NOTES" \
+            --max-attempts 20 --retry-delay 60

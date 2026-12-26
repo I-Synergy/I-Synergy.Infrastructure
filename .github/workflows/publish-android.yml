@@ -1,0 +1,204 @@
+# Shared workflow: builds a .NET app for Android and, when asked, puts it on a test track of Google Play. The caller decides
+# when it runs and sets the version; everything that differs per app is an input or a secret. See README.md, "Publishing apps".
+#
+# A bundle that was tested goes to production with release-android.yml, without building it again.
+name: Publish Android
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: Path of the app project, for example src/MyApp/MyApp.csproj
+        type: string
+        required: true
+      package-name:
+        description: Package name in Google Play, for example com.example.app
+        type: string
+        required: true
+      version:
+        description: Version that people see, for example 2026.11225.11412
+        type: string
+        required: true
+      version-code:
+        description: Version number for Google Play. Higher than every earlier one
+        type: string
+        required: true
+      upload:
+        description: Also upload the bundle to the test track. Otherwise it only stays with the run
+        type: boolean
+        default: false
+      track:
+        description: Test track of Google Play (internal, alpha or beta)
+        type: string
+        default: internal
+      metadata:
+        description: Folder with a subfolder of store texts for each language. Needed for an upload
+        type: string
+        default: ''
+      release-notes:
+        description: File with the release notes for every language. Without it, release_notes.txt of each language counts
+        type: string
+        default: ''
+      key-alias:
+        description: Name of the signing key in the keystore. Not secret, so it can come from a variable
+        type: string
+        default: ''
+      artifact:
+        description: Name of the artifact that holds the bundle
+        type: string
+        default: android
+      runner:
+        description: Label of the runner that builds
+        type: string
+        default: windows-2025-vs2026
+    # Without the keystore, its alias and both passwords the build is an unsigned test, and its bundle is not kept.
+    secrets:
+      keystore:
+        description: The upload keystore, as base64 text
+      keystore-password:
+        description: Password of the keystore
+      key-password:
+        description: Password of the key
+      service-account:
+        description: JSON text of the Google service account that may upload. Needed for an upload
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    # A newer run on the same branch replaces an older build with the same goal. A workflow of the caller can stop a build
+    # by taking this group.
+    concurrency:
+      group: publish-build-android-${{ inputs.upload && 'Test' || 'Build only' }}-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      PROJECT: ${{ inputs.project }}
+      SIGN: ${{ secrets.keystore != '' && secrets.keystore-password != '' && inputs.key-alias != '' && secrets.key-password != '' }}
+    steps:
+      - name: Check the settings
+        shell: pwsh
+        env:
+          UPLOAD: ${{ inputs.upload }}
+          METADATA: ${{ inputs.metadata }}
+          HAS_SERVICE_ACCOUNT: ${{ secrets.service-account != '' }}
+        run: |
+          if ($env:UPLOAD -eq 'true') {
+            $missing = @()
+            if ($env:SIGN -ne 'true') { $missing += 'keystore, keystore-password, key-alias, key-password' }
+            if ($env:HAS_SERVICE_ACCOUNT -ne 'true') { $missing += 'service-account' }
+            if (-not $env:METADATA) { $missing += 'metadata' }
+            if ($missing) { Write-Output "::error::An upload to Google Play also needs: $($missing -join ', ')"; exit 1 }
+          } elseif ($env:SIGN -ne 'true') {
+            Write-Output '::warning::Android is built unsigned, as a test of the build.'
+          }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui --source https://api.nuget.org/v3/index.json
+
+      - name: Publish the app bundle
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          VERSION_CODE: ${{ inputs.version-code }}
+          KEYSTORE: ${{ secrets.keystore }}
+          KEYSTORE_PASSWORD: ${{ secrets.keystore-password }}
+          KEY_ALIAS: ${{ inputs.key-alias }}
+          KEY_PASSWORD: ${{ secrets.key-password }}
+        run: |
+          $tfm = [regex]::Match((Get-Content $env:PROJECT -Raw), 'net\d+\.\d+-android[\d.]*').Value
+          if (-not $tfm) { Write-Output "::error::$env:PROJECT has no target framework for Android."; exit 1 }
+
+          # The runner image can lag behind the Android platform the SDK expects.
+          dotnet build $env:PROJECT -f $tfm -c Release -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=true "-p:AndroidSdkDirectory=$env:ANDROID_HOME"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $version = "-p:Version=$env:VERSION", "-p:AssemblyVersion=$env:VERSION.0", "-p:FileVersion=$env:VERSION.0", "-p:InformationalVersion=$env:VERSION", "-p:PackageVersion=$env:VERSION", "-p:ApplicationDisplayVersion=$env:VERSION", "-p:ApplicationVersion=$env:VERSION_CODE"
+          $signing = @()
+          $keystore = Join-Path $env:RUNNER_TEMP 'upload.keystore'
+          if ($env:SIGN -eq 'true') {
+            [IO.File]::WriteAllBytes($keystore, [Convert]::FromBase64String($env:KEYSTORE))
+            $signing = '-p:AndroidKeyStore=true', "-p:AndroidSigningKeyStore=$keystore", "-p:AndroidSigningStorePass=$env:KEYSTORE_PASSWORD", "-p:AndroidSigningKeyAlias=$env:KEY_ALIAS", "-p:AndroidSigningKeyPass=$env:KEY_PASSWORD"
+          }
+          try {
+            dotnet publish $env:PROJECT -f $tfm -c Release -p:AndroidPackageFormat=aab "-p:AndroidSdkDirectory=$env:ANDROID_HOME" $version $signing
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $keystore -ErrorAction SilentlyContinue
+          }
+
+          # The folder also holds the unsigned bundle; only the signed one may go to Google Play.
+          $aab = Get-ChildItem (Join-Path (Split-Path $env:PROJECT) 'bin/Release') -Recurse -Filter *-Signed.aab | Select-Object -First 1
+          if (-not $aab) { Write-Output '::error::dotnet publish made no signed .aab.'; exit 1 }
+          New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/package" | Out-Null
+          Copy-Item $aab.FullName -Destination "$env:RUNNER_TEMP/package"
+
+      - name: Keep the bundle with this run
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/package
+          retention-days: 7
+          if-no-files-found: error
+
+  upload:
+    name: Upload to Google Play
+    needs: build
+    # In full, because GitHub otherwise skips this after a skipped job of the caller.
+    if: ${{ !cancelled() && inputs.upload && needs.build.result == 'success' }}
+    # Shared with release-android.yml: Google Play rejects a change when another one was made in between.
+    concurrency:
+      group: google-play
+      cancel-in-progress: false
+      queue: max # A waiting release must not make place for a test upload.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The script comes from the same commit as this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: package
+      - name: Upload the bundle to the test track
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.service-account }}
+          PACKAGE_NAME: ${{ inputs.package-name }}
+          TRACK: ${{ inputs.track }}
+          VERSION: ${{ inputs.version }}
+          METADATA: ${{ inputs.metadata }}
+          RELEASE_NOTES: ${{ inputs.release-notes }}
+        run: |
+          set -euo pipefail
+          if [ "$TRACK" = production ]; then echo "::error::Use release-android.yml for production."; exit 1; fi
+          python3 -u .shared/scripts/google-play-upload.py \
+            --service-account-json "$SERVICE_ACCOUNT" \
+            --package-name "$PACKAGE_NAME" \
+            --aab-file "$(find package -name '*-Signed.aab')" \
+            --track "$TRACK" \
+            --skip-listings \
+            --app-version "$VERSION" \
+            --metadata-dir "$METADATA" \
+            --release-notes "$RELEASE_NOTES" \
+            --max-attempts 20 --retry-delay 60
