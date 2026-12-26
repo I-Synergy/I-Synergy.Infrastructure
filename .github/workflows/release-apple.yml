@@ -1,0 +1,89 @@
+# Shared workflow: submits a build that is already in TestFlight to the App Store and updates the store page. It builds
+# nothing. The caller decides when it runs and which version. See README.md, "Publishing apps".
+#
+# After the approval by Apple a person chooses "Release this version" in App Store Connect.
+name: Release Apple
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: ios or maccatalyst
+        type: string
+        required: true
+      bundle-id:
+        description: Bundle id in App Store Connect, for example com.example.app
+        type: string
+        required: true
+      version:
+        description: Version that people see, for example 2026.11225.11412
+        type: string
+        required: true
+      metadata:
+        description: Folder with a subfolder of store texts for each language
+        type: string
+        required: true
+      release-notes:
+        description: File with the release notes for every language. Without it, release_notes.txt of each language counts
+        type: string
+        default: ''
+      api-key-id:
+        description: Id of the App Store Connect API key. Not secret, so it can come from a variable
+        type: string
+        required: true
+      api-issuer-id:
+        description: Issuer id of the App Store Connect API key. Not secret, so it can come from a variable
+        type: string
+        required: true
+    secrets:
+      api-key:
+        description: The App Store Connect API key, the whole text of the .p8 file
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Submit to the App Store
+    # One at a time: iOS and macOS use the same App Store record.
+    concurrency:
+      group: app-store
+      cancel-in-progress: false
+      queue: max # A waiting release must not make place for another one.
+    # On Linux: it only talks to the App Store Connect API.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The script comes from the same commit as this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Update the store page and submit the TestFlight build for review
+        env:
+          PLATFORM: ${{ inputs.platform }}
+          BUNDLE_ID: ${{ inputs.bundle-id }}
+          VERSION: ${{ inputs.version }}
+          METADATA: ${{ inputs.metadata }}
+          RELEASE_NOTES: ${{ inputs.release-notes }}
+          KEY_ID: ${{ inputs.api-key-id }}
+          ISSUER_ID: ${{ inputs.api-issuer-id }}
+          KEY_CONTENT: ${{ secrets.api-key }}
+        run: |
+          set -euo pipefail
+          python3 -u .shared/scripts/app-store-release.py \
+            --key-id "$KEY_ID" --issuer-id "$ISSUER_ID" --key-content "$KEY_CONTENT" \
+            --bundle-id "$BUNDLE_ID" \
+            --platform "$PLATFORM" \
+            --app-version "$VERSION" \
+            --metadata-dir "$METADATA" \
+            --release-notes "$RELEASE_NOTES" \
+            --max-attempts 3 --retry-delay 60
+          echo "$PLATFORM: submitted. After Apple's approval, choose **Release this version** in App Store Connect." >> "$GITHUB_STEP_SUMMARY"

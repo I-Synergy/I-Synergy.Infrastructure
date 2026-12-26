@@ -37,7 +37,6 @@ Test first, then promote the same bundle:
 """
 
 import argparse
-import base64
 import json
 import os
 import random
@@ -51,6 +50,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from store_common import b64url, normalize_pem, read_text, workspace_path
+
 ANDROID_API = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications"
 ANDROID_UPLOAD = "https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -58,35 +59,12 @@ TOKEN_URL = "https://oauth2.googleapis.com/token"
 
 # ── JWT (RS256) ───────────────────────────────────────────────────────────────
 
-def _b64url(data: bytes) -> str:
-    """Base64url-encode *data* and strip trailing padding."""
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
-
-
-def _normalize_pem(key_pem: str) -> str:
-    """
-    Reconstruct a well-formed PEM from key content that may have been mangled
-    by CI variable storage (literal \\n escapes, spaces instead of newlines,
-    or the entire key on a single line).
-    """
-    key_pem = key_pem.replace("\\n", "\n")
-    begin_marker = "-----BEGIN PRIVATE KEY-----"
-    end_marker = "-----END PRIVATE KEY-----"
-    start = key_pem.find(begin_marker)
-    stop = key_pem.find(end_marker)
-    if start == -1 or stop == -1:
-        raise ValueError("Key content is missing PEM markers")
-    b64 = "".join(key_pem[start + len(begin_marker):stop].split())
-    chunks = [b64[i:i + 64] for i in range(0, len(b64), 64)]
-    return f"{begin_marker}\n" + "\n".join(chunks) + f"\n{end_marker}\n"
-
-
 def make_assertion(client_email: str, private_key_pem: str) -> str:
     """Create an RS256 JWT assertion for Google OAuth 2.0 token exchange."""
     now = int(time.time())
-    header = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"},
+    header = b64url(json.dumps({"alg": "RS256", "typ": "JWT"},
                                  separators=(",", ":")).encode())
-    payload = _b64url(json.dumps({
+    payload = b64url(json.dumps({
         "iss":   client_email,
         "scope": "https://www.googleapis.com/auth/androidpublisher",
         "aud":   TOKEN_URL,
@@ -96,7 +74,7 @@ def make_assertion(client_email: str, private_key_pem: str) -> str:
     signing_input = f"{header}.{payload}"
 
     with tempfile.NamedTemporaryFile(suffix=".pem", mode="w", delete=False) as f:
-        f.write(_normalize_pem(private_key_pem))
+        f.write(normalize_pem(private_key_pem))
         key_path = f.name
     try:
         result = subprocess.run(
@@ -110,7 +88,7 @@ def make_assertion(client_email: str, private_key_pem: str) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"openssl dgst failed: {result.stderr.decode().strip()}")
 
-    sig = _b64url(result.stdout)
+    sig = b64url(result.stdout)
     return f"{signing_input}.{sig}"
 
 
@@ -254,21 +232,6 @@ def _call_with_retry(fn, token_manager: TokenManager, *args,
 
 # ── Metadata loading ──────────────────────────────────────────────────────────
 
-def _workspace_path(value: str, label: str) -> Path:
-    """An existing path from the command line, which must be inside the current directory."""
-    root = Path.cwd().resolve()
-    path = (root / value).resolve()
-    if not path.is_relative_to(root):
-        sys.exit(f"{label} is outside {root}: {value}")
-    if not path.exists():
-        sys.exit(f"{label} not found: {value}")
-    return path
-
-
-def _read_text(path: Path):
-    return path.read_text(encoding="utf-8").strip() if path.exists() else None
-
-
 LOCALE_DIR_RE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")
 
 
@@ -281,10 +244,10 @@ def load_locales(metadata_dir: Path) -> dict:
             print(f"  Skipping non-locale directory: {d.name}")
             continue
         locales[d.name] = {
-            "title":             _read_text(d / "title.txt"),
-            "short_description": _read_text(d / "short_description.txt"),
-            "full_description":  _read_text(d / "full_description.txt"),
-            "release_notes":     _read_text(d / "release_notes.txt"),
+            "title":             read_text(d / "title.txt"),
+            "short_description": read_text(d / "short_description.txt"),
+            "full_description":  read_text(d / "full_description.txt"),
+            "release_notes":     read_text(d / "release_notes.txt"),
         }
     return locales
 
@@ -528,15 +491,15 @@ def parse_args():
 
 def main():
     args = parse_args()
-    metadata_dir = _workspace_path(args.metadata_dir, "Metadata directory")
-    aab_file = _workspace_path(args.aab_file, "AAB file") if args.aab_file else None
+    metadata_dir = workspace_path(args.metadata_dir, "Metadata directory")
+    aab_file = workspace_path(args.aab_file, "AAB file") if args.aab_file else None
 
     locales = load_locales(metadata_dir)
     if not locales:
         sys.exit(f"No locale directories found under {metadata_dir}")
     print(f"Locales loaded: {', '.join(sorted(locales))}")
     if args.release_notes:
-        notes = _read_text(_workspace_path(args.release_notes, "Release notes"))
+        notes = read_text(workspace_path(args.release_notes, "Release notes"))
         release_notes = dict.fromkeys(locales, notes)
     else:
         release_notes = {locale: meta["release_notes"]

@@ -1,0 +1,273 @@
+# Shared workflow: builds a .NET app for iOS or macOS (macCatalyst) and, when asked, uploads it to TestFlight. The caller
+# decides when it runs and sets the version; everything that differs per app is an input or a secret. See README.md,
+# "Publishing apps".
+#
+# A build that was tested goes to the App Store with release-apple.yml, without building it again.
+name: Publish Apple
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: ios or maccatalyst
+        type: string
+        required: true
+      project:
+        description: Path of the app project, for example src/MyApp/MyApp.csproj
+        type: string
+        required: true
+      version:
+        description: Version that people see, for example 2026.11225.11412
+        type: string
+        required: true
+      build-number:
+        description: Build number for the App Store. Higher than every earlier one
+        type: string
+        required: true
+      upload:
+        description: Also upload the package to TestFlight. Otherwise it only stays with the run
+        type: boolean
+        default: false
+      apple-id:
+        description: Apple account that uploads. Needed for an upload. Not secret, so it can come from a variable
+        type: string
+        default: ''
+      artifact:
+        description: Name of the artifact that holds the package. Without it, the name of the platform
+        type: string
+        default: ''
+      runner:
+        description: Label of the Mac that builds and uploads. It can be a self-hosted one
+        type: string
+        default: xcode-27
+      xcode-app:
+        description: Path of the Xcode to use. Without it, the build looks for the version that .NET needs
+        type: string
+        default: ''
+    # Without the certificates, their passwords and the profile the build is an unsigned test, and its package is not kept.
+    secrets:
+      distribution-certificate:
+        description: Apple Distribution certificate (.p12), as base64 text
+      distribution-certificate-password:
+        description: Password of that certificate
+      installer-certificate:
+        description: Mac Installer Distribution certificate (.p12), as base64 text. Only for maccatalyst
+      installer-certificate-password:
+        description: Password of that certificate
+      provisioning-profile:
+        description: Provisioning profile of the platform, as base64 text
+      app-password:
+        description: App-specific password of the Apple account. Needed for an upload
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    # A newer run on the same branch replaces an older build with the same goal. A workflow of the caller can stop a build
+    # by taking this group.
+    concurrency:
+      group: publish-build-${{ inputs.platform }}-${{ inputs.upload && 'Test' || 'Build only' }}-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      MSBUILDDISABLENODEREUSE: '1'
+      DOTNET_NOLOGO: 'true'
+      DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+      # Not PLATFORM: MSBuild would take that as its property Platform and build into another folder.
+      APPLE_PLATFORM: ${{ inputs.platform }}
+      PROJECT: ${{ inputs.project }}
+      SIGN: ${{ secrets.distribution-certificate != '' && secrets.distribution-certificate-password != '' && secrets.provisioning-profile != '' && (inputs.platform == 'ios' || (secrets.installer-certificate != '' && secrets.installer-certificate-password != '')) }}
+    steps:
+      - name: Check the settings
+        env:
+          UPLOAD: ${{ inputs.upload }}
+          HAS_ACCOUNT: ${{ inputs.apple-id != '' && secrets.app-password != '' }}
+        run: |
+          set -euo pipefail
+          case "$APPLE_PLATFORM" in ios | maccatalyst) ;; *) echo "::error::The platform is ios or maccatalyst, not '$APPLE_PLATFORM'."; exit 1 ;; esac
+          if [ "$UPLOAD" = true ] && [ "$SIGN$HAS_ACCOUNT" != truetrue ]; then
+            echo "::error::An upload to TestFlight needs the certificates, their passwords, the provisioning profile, apple-id and app-password."
+            exit 1
+          elif [ "$SIGN" != true ]; then
+            echo "::warning::$APPLE_PLATFORM is built unsigned, as a test of the build."
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The signing script comes from the same commit as this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared
+          sparse-checkout: scripts
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet workload install maui --source https://api.nuget.org/v3/index.json
+
+      - name: Select the Xcode that .NET needs
+        # Each .NET for iOS release needs one exact Xcode, and the runner's default is often an older one.
+        env:
+          CHOSEN: ${{ inputs.xcode-app }}
+        run: |
+          set -euo pipefail
+          needed=$(ls "$DOTNET_ROOT/packs" | sed -n 's/^Microsoft\.iOS\.Sdk\.net.*_\([0-9.]*\)$/\1/p' | sort -V | tail -1)
+          app="${CHOSEN:-/Applications/Xcode_$needed.app}"
+          [ -d "$app" ] || app=/Applications/Xcode.app
+          export DEVELOPER_DIR="$app/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          found=$(xcodebuild -version | head -1)
+          echo "Needed: Xcode $needed. Selected: $app, $found."
+          case "$found." in
+            "Xcode $needed."*) ;;
+            *) echo "::error::This version of .NET needs Xcode $needed, and $app is $found. Install it on the Mac, or set xcode-app."; exit 1 ;;
+          esac
+
+      - name: Install the certificates and the profile
+        if: env.SIGN == 'true'
+        env:
+          DISTRIBUTION_CERT: ${{ secrets.distribution-certificate }}
+          DISTRIBUTION_CERT_PASSWORD: ${{ secrets.distribution-certificate-password }}
+          INSTALLER_CERT: ${{ inputs.platform == 'maccatalyst' && secrets.installer-certificate || '' }}
+          INSTALLER_CERT_PASSWORD: ${{ inputs.platform == 'maccatalyst' && secrets.installer-certificate-password || '' }}
+          PROFILE: ${{ secrets.provisioning-profile }}
+          PROFILE_EXTENSION: ${{ inputs.platform == 'ios' && 'mobileprovision' || 'provisionprofile' }}
+        run: bash .shared/scripts/apple-signing.sh install
+
+      - name: Build the app
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD_VERSION: ${{ inputs.build-number }}
+        run: |
+          set -euo pipefail
+          tfm=$(grep -oE "net[0-9]+\.[0-9]+-$APPLE_PLATFORM" "$PROJECT" | head -1 || true)
+          [ -n "$tfm" ] || { echo "::error::$PROJECT has no target framework for $APPLE_PLATFORM."; exit 1; }
+          options=(-f "$tfm" -c Release
+            -p:Version="$VERSION" -p:AssemblyVersion="$VERSION.0" -p:FileVersion="$VERSION.0" -p:InformationalVersion="$VERSION"
+            -p:PackageVersion="$VERSION" -p:ApplicationDisplayVersion="$VERSION" -p:ApplicationVersion="$BUILD_VERSION")
+          if [ "$SIGN" = true ]; then
+            options+=(-p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION")
+          else
+            options+=(-p:EnableCodeSigning=false -p:CodesignKey= -p:CodesignProvision=)
+          fi
+
+          if [ "$APPLE_PLATFORM" = ios ]; then
+            if [ "$SIGN" != true ]; then options+=(-p:ArchiveOnBuild=false -p:BuildIpa=false); fi
+            dotnet publish "$PROJECT" -p:RuntimeIdentifier=ios-arm64 "${options[@]}"
+            exit 0
+          fi
+
+          # "build", not "publish": publish refuses ReadyToRun without one runtime identifier (NETSDK1191), and an app for
+          # both kinds of Mac has two. A Release build makes the same trimmed and signed .app; the installer is made below.
+          if [ "$SIGN" = true ]; then options+=(-p:EnableCodeSigning=true); fi
+          dotnet build "$PROJECT" -p:CreatePackage=false "${options[@]}"
+
+          # The app with both architectures sits directly under the target folder; the ones below it are unsigned halves.
+          app=$(find "$PWD/$(dirname "$PROJECT")/bin/Release/$tfm" -maxdepth 1 -name '*.app' | head -1)
+          [ -n "$app" ] || { echo "::error::dotnet build made no .app."; exit 1; }
+          lipo -archs "$app/Contents/MacOS/"*
+          echo "APP=$app" >> "$GITHUB_ENV"
+
+      - name: Sign the embedded frameworks again and collect the package
+        if: env.SIGN == 'true' && inputs.platform == 'ios'
+        run: |
+          set -euo pipefail
+          ipa=$(find "$(dirname "$PROJECT")/bin/Release" -name '*.ipa' | head -1)
+          [ -n "$ipa" ] || { echo "::error::dotnet publish made no .ipa."; exit 1; }
+          work=$(mktemp -d)
+          unzip -q "$ipa" -d "$work/unpacked"
+
+          # Inside out: the deepest framework first, then loose libraries, the app itself last with its entitlements.
+          find "$work/unpacked/Payload" -name '*.framework' | awk '{print length, $0}' | sort -rn | cut -d' ' -f2- |
+            while IFS= read -r framework; do codesign --force --sign "$CODESIGN_KEY" --timestamp "$framework"; done
+          find "$work/unpacked/Payload" -name '*.dylib' |
+            while IFS= read -r library; do codesign --force --sign "$CODESIGN_KEY" --timestamp "$library"; done
+          app=$(find "$work/unpacked/Payload" -maxdepth 1 -name '*.app' | head -1)
+          codesign --force --sign "$CODESIGN_KEY" --timestamp --preserve-metadata=entitlements "$app"
+          codesign --verify --deep --strict "$app"
+
+          rm -rf "$RUNNER_TEMP/package"
+          mkdir -p "$RUNNER_TEMP/package"
+          (cd "$work/unpacked" && zip -qry "$RUNNER_TEMP/package/$(basename "$ipa")" .)
+
+      - name: Sign the app and make the installer
+        if: env.SIGN == 'true' && inputs.platform == 'maccatalyst'
+        run: |
+          set -euo pipefail
+          # Some packages, such as Sentry, bring a framework with a "Frameworks" link to a folder that does not exist. App
+          # Store validation rejects that (ITMS-90332), so remove dangling links and sign those frameworks again.
+          for framework in "$APP/Contents/Frameworks"/*.framework; do
+            [ -d "$framework" ] || continue
+            links=$(find "$framework" -type l ! -exec test -e {} \; -print)
+            [ -n "$links" ] || continue
+            printf '%s\n' "$links" | while IFS= read -r link; do echo "Removing dangling link: $link"; rm -f "$link"; done
+            codesign --force --sign "$CODESIGN_KEY" "$framework"
+          done
+
+          # MAUI signs without the hardened runtime. On macOS 26 such an app from TestFlight or the App Store crashes when
+          # it loads a framework, so sign the outer app again with it.
+          codesign --force --sign "$CODESIGN_KEY" --options=runtime --preserve-metadata=identifier,entitlements "$APP"
+          codesign --verify --deep --strict "$APP"
+
+          # productbuild directly: Apple rejects the package MAUI makes (error 90237).
+          rm -rf "$RUNNER_TEMP/package"
+          mkdir -p "$RUNNER_TEMP/package"
+          package="$RUNNER_TEMP/package/$(basename "$APP" .app).pkg"
+          productbuild --component "$APP" /Applications --sign "$INSTALLER_KEY" --keychain "$SIGNING_KEYCHAIN" "$package"
+          pkgutil --check-signature "$package"
+
+      - name: Keep the package with this run
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.artifact || inputs.platform }}
+          path: ${{ runner.temp }}/package
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Remove the certificates and the profile
+        if: always() && env.SIGN == 'true'
+        run: bash .shared/scripts/apple-signing.sh remove
+
+  upload:
+    name: Upload to TestFlight
+    needs: build
+    # In full, because GitHub otherwise skips this after a skipped job of the caller.
+    if: ${{ !cancelled() && inputs.upload && needs.build.result == 'success' }}
+    concurrency:
+      group: publish-upload-${{ inputs.platform }}
+      cancel-in-progress: false
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: ${{ inputs.xcode-app || '/Applications/Xcode.app' }}/Contents/Developer
+      PLATFORM: ${{ inputs.platform }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact || inputs.platform }}
+          path: ${{ runner.temp }}/upload-${{ inputs.platform }}
+      - name: Upload
+        env:
+          APPLE_ID: ${{ inputs.apple-id }}
+          APP_PASSWORD: ${{ secrets.app-password }}
+        run: |
+          set -uo pipefail
+          package=$(find "$RUNNER_TEMP/upload-$PLATFORM" \( -name '*.ipa' -o -name '*.pkg' \) | head -1)
+          log="$RUNNER_TEMP/altool-$PLATFORM.txt"
+          type=ios
+          if [ "$PLATFORM" = maccatalyst ]; then type=osx; fi
+          xcrun altool --upload-app -f "$package" -t "$type" -u "$APPLE_ID" -p @env:APP_PASSWORD \
+            --show-progress 2>&1 | tee "$log"
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ] && grep -q ENTITY_ERROR.ATTRIBUTE.INVALID.DUPLICATE "$log"; then
+            echo "This build is already in TestFlight."
+            code=0
+          fi
+          exit "$code"
