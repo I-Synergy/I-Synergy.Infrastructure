@@ -109,7 +109,7 @@ def main() -> None:
     content = {"tag_name": tag, "name": args.version, "body": "\n\n".join([*lines, notes]),
                "prerelease": not full, "make_latest": "true" if full else "false"}
     if current:
-        release = api(f"releases/{current['id']}", "PATCH", content)
+        release = api(f"releases/{int(current['id'])}", "PATCH", content)
     else:
         release = api("releases", "POST", content)
     print(f"{'Release' if full else 'Pre-release'} {args.version}: {release['html_url']}")
