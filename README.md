@@ -57,6 +57,34 @@ per-application resource and reference the shared ones by name.
 | `storage-account` | resource-specific | Storage account and blob containers |
 | `sql-server` | shared (optional) | SQL server and its databases |
 | `sql-database` | resource-specific | Database on an existing SQL server |
+| `role-assignments` | resource-specific | Roles of one identity on a resource group and on resources in it |
+
+### Rights of a deployment identity
+
+The rights that a workflow needs in Azure are code too. A project keeps them in one file, `infra/deploy-access.bicep`, and calls
+`role-assignments` once for each resource group:
+
+```bicep
+param principalId string
+
+var storageBlobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
+
+module access 'br/shared:role-assignments:<version>' = {
+  name: 'deploy-access'
+  params: {
+    principalId: principalId
+    assignments: [
+      { scope: 'storageAccount', name: 'mywebfiles', role: storageBlobDataContributor }
+    ]
+  }
+}
+```
+
+- **An owner deploys this file by hand**, once and after each change. The workflow never does: an identity that may assign roles
+  can give itself any right.
+- Choose the smallest scope that works, and a resource group only when a release creates resources in it.
+- A role that was assigned by hand before makes the deployment fail with `RoleAssignmentExists`; remove that assignment first.
+- Taking a role out of the file does not take it away in Azure; remove the assignment there too.
 
 Identity and authentication settings:
 
