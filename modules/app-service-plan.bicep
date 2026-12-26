@@ -1,6 +1,6 @@
 // App Service plan for a Linux container workload.
 //
-// Published to `br:<registry alias>:app-service-plan:<version>` by scripts/publish-modules.ps1.
+// Published to `br/<registry alias>:app-service-plan:<version>` by scripts/publish-modules.ps1.
 // Deliberately small: a plan is region, SKU and kind, and every extra property here would become
 // a default that an existing plan has to be reconciled against.
 targetScope = 'resourceGroup'

@@ -1,6 +1,6 @@
 // One database on an existing SQL server.
 //
-// Published to `br:<registry alias>:sql-database:<version>`.
+// Published to `br/<registry alias>:sql-database:<version>`.
 //
 // The server is referenced, never declared, so this module needs no administrator password and
 // cannot reset server-level settings. That is what makes it safe to deploy on every release.

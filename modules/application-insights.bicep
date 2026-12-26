@@ -1,6 +1,6 @@
 // Application Insights component, workspace-based.
 //
-// Published to `br:<registry alias>:application-insights:<version>`.
+// Published to `br/<registry alias>:application-insights:<version>`.
 //
 // Shared by default: one component can receive telemetry from many applications, so deploy it
 // once per environment and pass its connection string to every app. The component itself carries

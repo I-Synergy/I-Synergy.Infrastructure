@@ -1,6 +1,6 @@
 // Container App job on an existing Container Apps environment.
 //
-// Published to `br:<registry alias>:container-app-job:<version>`.
+// Published to `br/<registry alias>:container-app-job:<version>`.
 //
 // A job is a run-to-completion workload, not a service: it has no ingress and no probes. Manual and
 // Schedule triggers are declared here; an Event trigger needs consumer/scale configuration that is

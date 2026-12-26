@@ -1,6 +1,6 @@
 // Front Door endpoint, origin group, origins and route for one application.
 //
-// Published to `br:<registry alias>:front-door-endpoint:<version>`.
+// Published to `br/<registry alias>:front-door-endpoint:<version>`.
 //
 // Resource-specific: an endpoint belongs to one application and is added to a shared profile. The
 // route can bind custom domains that were validated outside the template (DNS validation and

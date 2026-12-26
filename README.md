@@ -1,7 +1,7 @@
 # I-Synergy.Infrastructure
 
-Shared Azure infrastructure as code: a versioned Bicep module library, published to an
-Azure container registry and consumed by any project. Everything that differs per organization or
+Shared Azure infrastructure as code: a versioned Bicep module library, published to GitHub Container
+Registry and consumed by any project, without a sign-in. Everything that differs per organization or
 project is a parameter.
 
 A new project writes **one settings file** and gets an App Service, a database, a container app,
@@ -28,6 +28,7 @@ modules/                    the library - one concern per file
   storage-account.bicep
 examples/main.bicepparam    placeholder settings file to copy into a project
 scripts/publish-modules.ps1 build, publish, generate the registry-referencing entry file
+scripts/Test-Consumer.ps1   restore and build the published modules as a project would
 scripts/Set-VersionVariables.ps1 date-based version
 scripts/New-GitTag.ps1      create and push the release tag
 .github/workflows/ci.yml      build-only validation on every pull request and on main
@@ -95,16 +96,19 @@ release 2026.11115.11913  ->  bicep/<module>:2026.11115.11913  ->  tag v2026.111
 A release:
 
 1. computes the version and fails if `v<version>` already exists;
-2. logs in to Azure with OIDC (no stored secret);
-3. builds every module, then publishes with `-SkipExisting` — a rerun after a partial publish
-   resumes instead of rewriting an immutable version;
-4. rewrites `dist/main.bicep`, then restores and builds it from a scratch directory to prove a
+2. builds every module, then publishes to `ghcr.io/<owner>/bicep` with `-SkipExisting` — a rerun after a
+   partial publish resumes instead of rewriting an immutable version;
+3. rewrites `dist/main.bicep`, then restores and builds it from a scratch directory to prove a
    consumer can resolve the published modules;
+4. does the same for an Azure container registry, if the repository variable `BICEP_REGISTRY` names one;
 5. creates and pushes the annotated `v<version>` tag only after that verification passes, and publishes
    the GitHub release of that version with the pull requests since the previous one.
 
-The release logs in with OIDC federation, so no client secret is stored or rotated. It needs the
-repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, and the app
+Publishing to GitHub needs no setup. A package gets the visibility of this repository when it is first
+published.
+
+Publishing to Azure is optional. It logs in with OIDC federation, so no client secret is stored or
+rotated. It needs the repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, and the app
 registration needs a federated credential for this repository and the `production` environment,
 with **AcrPush** on the registry only. The repository variable `BICEP_REGISTRY` holds the name of the
 registry, without the domain.
@@ -123,14 +127,17 @@ Two permissions/pins are load-bearing:
 Manual publish remains available for a hotfix or a backfill:
 
 ```powershell
-pwsh -File scripts/publish-modules.ps1 -RegistryName myregistry -Version 2026.11115.11913 # build + publish + dist/
-pwsh -File scripts/publish-modules.ps1 -Version 2026.11115.11913 -SkipPublish              # build only
+pwsh -File scripts/publish-modules.ps1 -Registry ghcr.io/myorg/bicep -Version 2026.11115.11913 # build + publish + dist/
+pwsh -File scripts/publish-modules.ps1 -Registry myregistry.azurecr.io/bicep -Version 2026.11115.11913
+pwsh -File scripts/publish-modules.ps1 -Version 2026.11115.11913 -SkipPublish # build only
 ```
 
-- Target: `br:<registry>.azurecr.io/bicep/<module>:<version>`.
+- For a registry that is not in Azure, sign in first with `docker login`, or set `DOCKER_REGISTRY`,
+  `DOCKER_USERNAME` and `DOCKER_PASSWORD`.
+- Target: `br:<registry>/<path>/<module>:<version>`.
 - Every module is built before anything is published, so a broken module never reaches the registry.
 - `dist/` is generated and gitignored: `main.bicep` with the `./modules/...` references rewritten
-  to the versioned registry form, plus the example settings file.
+  to the versioned alias form, the `bicepconfig.json` that holds the alias, and the example settings file.
 
 **Version policy:** a published version is immutable. Consumers pin an exact version — there is no
 floating `latest` for infrastructure. Every module is published under a date version.
@@ -141,31 +148,35 @@ A project needs three things: the registry alias, a settings file, and a deploy 
 
 ```json
 // bicepconfig.json in the consuming repository
+"experimentalFeaturesEnabled": { "ociEnabled": true },
 "moduleAliases": {
   "br": {
-    "public": { "registry": "mcr.microsoft.com", "modulePath": "bicep" },
-    "shared": { "registry": "myregistry.azurecr.io", "modulePath": "bicep" }
+    "shared": { "registry": "ghcr.io", "modulePath": "i-synergy/bicep" }
   }
 }
 ```
 
 ```bicep
-module api 'br:shared:app-service-container:2026.11115.11857' = { ... }
+module api 'br/shared:app-service-container:2026.11115.11857' = { ... }
 ```
 
-Or copy the generated `dist/main.bicep` as the project's entry file and `dist/main.bicepparam`
-as its settings file (its `using` line already points at `./main.bicep`), then:
+The alias is the only place that names the registry. To take the modules from another one, change those
+two values: for example `myregistry.azurecr.io` and `bicep`. The templates stay as they are.
+
+`ociEnabled` is needed for any registry outside Azure. Bicep still marks it as experimental, so pin the
+Bicep version. It needs version 0.45.6 or later, and an Azure registry works without it.
+
+Or copy the generated `dist/main.bicep` and `dist/bicepconfig.json` as the project's entry file and
+configuration, and `dist/main.bicepparam` as its settings file (its `using` line already points at `./main.bicep`), then:
 
 ```bash
 az deployment sub what-if -l westeurope -f infra/main.bicep -p infra/main.bicepparam
 az deployment sub create   -l westeurope -f infra/main.bicep -p infra/main.bicepparam
 ```
 
-This repository can be public while the registry stays private. An organization without access to that
-registry publishes the modules to its own with `scripts/publish-modules.ps1`.
-
-Consuming requires `az bicep restore` against the registry, which is AAD-authenticated: builds and
-`what-if` need an authenticated Azure CLI, not just the Bicep compiler.
+An organization that wants the modules in its own registry publishes them there with
+`scripts/publish-modules.ps1`. An Azure registry needs an authenticated Azure CLI for `az bicep restore`,
+also for builds and `what-if`.
 
 ## Conventions
 
@@ -207,8 +218,7 @@ az bicep build-params --file examples/main.bicepparam --stdout > /dev/null
 - `scripts/publish-modules.ps1 -Version 0.0.0 -SkipPublish` as an end-to-end dry run
 
 It needs no Azure credentials, because the checked-in `main.bicep` references `./modules/*`.
-Restoring the generated `dist/main.bicep` (registry references) is the only step that requires an
-authenticated Azure CLI, so it stays a manual check after publishing.
+Restoring the generated `dist/main.bicep` (registry references) happens in the release, after publishing.
 
 ## License
 

@@ -1,6 +1,6 @@
 // Container Apps environment, optionally wired to a Log Analytics workspace.
 //
-// Published to `br:<registry alias>:container-app-environment:<version>`.
+// Published to `br/<registry alias>:container-app-environment:<version>`.
 //
 // Updating a managed environment is the operation most likely to disrupt every app running on it,
 // so keep this module out of a per-release deployment path: deploy it when the environment itself

@@ -2,8 +2,8 @@
 #
 # No Azure credentials are needed: main.bicep references ./modules/* in this repository, not
 # registry modules, and the example settings file references ./main.bicep. The generated dist/
-# entry file uses registry references and would need `az bicep restore` with an
-# authenticated Azure CLI, so it is not validated here.
+# entry file uses registry references and needs published modules, so the release
+# validates it.
 name: CI
 
 on:

@@ -1,6 +1,6 @@
 // SQL server with optional databases.
 //
-// Published to `br:<registry alias>:sql-server:<version>`.
+// Published to `br/<registry alias>:sql-server:<version>`.
 //
 // For projects that own their server. When the server already exists and only a database has to be
 // managed, use `sql-database` instead: it never asks for the administrator password.

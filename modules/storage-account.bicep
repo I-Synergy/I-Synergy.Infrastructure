@@ -1,6 +1,6 @@
 // Storage account with optional blob containers.
 //
-// Published to `br:<registry alias>:storage-account:<version>`.
+// Published to `br/<registry alias>:storage-account:<version>`.
 //
 // Secure-by-default: shared key access and public blob access are both off unless a caller asks
 // for them, so a new project has to opt in to the weaker setting rather than inherit it.

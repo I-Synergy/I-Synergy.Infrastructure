@@ -1,6 +1,6 @@
 // Front Door profile, shared by every endpoint on it.
 //
-// Published to `br:<registry alias>:front-door-profile:<version>`.
+// Published to `br/<registry alias>:front-door-profile:<version>`.
 //
 // The profile carries the fixed monthly charge, so create one per environment and add endpoints
 // (per application) to it. Endpoints themselves have no separate base fee.

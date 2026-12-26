@@ -9,10 +9,12 @@
 # already carry the version are skipped, and the tag check stops a completed version from being
 # published again.
 #
-# Azure login uses OIDC (no stored client secret). Required repository secrets:
+# The modules go to GitHub Container Registry, as ghcr.io/<owner>/bicep/<module>. That needs no setup: a package gets the
+# visibility of this repository when it is first published.
+#
+# Set the repository variable BICEP_REGISTRY to publish them to an Azure container registry as well (its name, without the
+# domain). Azure login uses OIDC (no stored client secret). Required repository secrets:
 #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
-# and one repository variable: BICEP_REGISTRY, the name of the Azure container registry that receives
-# the modules, without the domain.
 # The app registration needs a federated credential for this repository and environment
 # `production`, and AcrPush on that registry only.
 name: Release
@@ -40,6 +42,7 @@ jobs:
     permissions:
       contents: write   # create the release tag and the GitHub release
       id-token: write   # Azure OIDC login
+      packages: write   # publish to GitHub Container Registry
     steps:
       - uses: actions/checkout@v7
         with:
@@ -76,42 +79,44 @@ jobs:
           bicep --version
           az bicep version
 
+      - name: Publish all modules to GitHub Container Registry
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VersionPackage }}
+          DOCKER_REGISTRY: ghcr.io
+          DOCKER_USERNAME: ${{ github.actor }}
+          DOCKER_PASSWORD: ${{ github.token }}
+        run: ./scripts/publish-modules.ps1 -Registry "ghcr.io/$env:GITHUB_REPOSITORY_OWNER/bicep" -Version $env:VERSION -SkipExisting
+
+      # Without a sign-in when this repository is public, because that is how others use the modules.
+      - name: Verify consumer restore and build from GitHub
+        shell: pwsh
+        env:
+          DOCKER_REGISTRY: ${{ github.event.repository.private && 'ghcr.io' || '' }}
+          DOCKER_USERNAME: ${{ github.event.repository.private && github.actor || '' }}
+          DOCKER_PASSWORD: ${{ github.event.repository.private && github.token || '' }}
+        run: ./scripts/Test-Consumer.ps1
+
       - name: Azure login (OIDC)
+        if: vars.BICEP_REGISTRY != ''
         uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Publish all modules
+      - name: Publish all modules to Azure
+        if: vars.BICEP_REGISTRY != ''
         shell: pwsh
         env:
           VERSION: ${{ steps.version.outputs.VersionPackage }}
           BICEP_REGISTRY: ${{ vars.BICEP_REGISTRY }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if (-not $env:BICEP_REGISTRY) { throw 'Set the repository variable BICEP_REGISTRY to the name of the registry.' }
-          ./scripts/publish-modules.ps1 -RegistryName $env:BICEP_REGISTRY -Version $env:VERSION -SkipExisting
-          if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+        run: ./scripts/publish-modules.ps1 -Registry "$env:BICEP_REGISTRY.azurecr.io/bicep" -Version $env:VERSION -SkipExisting
 
-      - name: Verify consumer restore and build
+      - name: Verify consumer restore and build from Azure
+        if: vars.BICEP_REGISTRY != ''
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $scratch = Join-Path $env:RUNNER_TEMP 'bicep-consumer'
-          New-Item -ItemType Directory -Force -Path $scratch | Out-Null
-          Copy-Item ./dist/main.bicep, ./dist/main.bicepparam, ./bicepconfig.json -Destination $scratch -Force
-          Push-Location $scratch
-          try {
-            az bicep restore --file main.bicep
-            if ($LASTEXITCODE -ne 0) { throw 'az bicep restore failed.' }
-            az bicep build --file main.bicep --stdout > build.json
-            if ($LASTEXITCODE -ne 0) { throw 'az bicep build failed.' }
-            Write-Host "Consumer build OK: $((Get-Item build.json).Length) bytes"
-          }
-          finally {
-            Pop-Location
-          }
+        run: ./scripts/Test-Consumer.ps1
 
       - name: Create and push release tag
         shell: pwsh

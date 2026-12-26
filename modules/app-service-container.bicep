@@ -1,6 +1,6 @@
 // Linux container App Service on an existing plan.
 //
-// Published to `br:<registry alias>:app-service-container:<version>`.
+// Published to `br/<registry alias>:app-service-container:<version>`.
 //
 // `appSettings` is optional and null-by-default on purpose: passing a map makes this template the
 // owner of the whole collection, while leaving it empty leaves an existing site's settings alone.
