@@ -201,4 +201,4 @@ jobs:
             --app-version "$VERSION" \
             --metadata-dir "$METADATA" \
             --release-notes "$RELEASE_NOTES" \
-            --max-attempts 20 --retry-delay 60
+            --max-attempts 20

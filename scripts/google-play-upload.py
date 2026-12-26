@@ -27,7 +27,7 @@ Usage:
     --track                 production \
     --app-version           "2026.1" \
     --metadata-dir          /path/to/locale-dirs \
-    [--max-attempts 20] [--retry-delay 60] \
+    [--max-attempts 20] \
     [--release-notes /path/to/release-notes.md] \
     [--changes-not-sent-for-review]
 
@@ -221,51 +221,49 @@ def _parse_http_code(msg: str):
     return None
 
 
-def _call_with_retry(fn, token_manager: TokenManager, *args,
-                     max_attempts: int = 20, retry_delay: float = 60.0,
-                     **kwargs):
-    """
-    Call an API function with exponential-backoff retry on 5xx / 429.
+def _is_transient(exc: RuntimeError) -> bool:
+    """429 and 5xx pass by themselves. Anything else, also a file error, does not."""
+    code = _parse_http_code(str(exc))
+    return code is not None and (code == 429 or code >= 500)
 
-    * If the server replies 404 with an "edit has expired" message the
-      exception is re-raised as `EditExpiredError`.
-    * Other 4xx errors are raised immediately.
-    * Transient errors (429, 5xx) are retried with jittered exponential
-      backoff up to *max_attempts* times.
+
+def _call_with_retry(fn, token_manager: TokenManager, *args,
+                     max_attempts: int = 20, **kwargs):
     """
-    last_exc = None
+    Call an API function, with jittered exponential backoff on 429 / 5xx up to
+    *max_attempts* times. Other errors are raised immediately, as
+    `EditExpiredError` when the edit has expired.
+    """
     for attempt in range(1, max_attempts + 1):
         try:
             return fn(token_manager.get_token(), *args, **kwargs)
         except RuntimeError as exc:
-            last_exc = exc
-            http_code = _parse_http_code(str(exc))
-
-            if http_code is None:
-                raise  # Not an HTTP error (e.g. file I/O) — surface immediately
-
-            if 400 <= http_code < 500 and http_code != 429:
+            if not _is_transient(exc):
                 if _is_edit_expired(exc):
                     raise EditExpiredError(str(exc)) from None
-                raise  # Other 4xx: unrecoverable
-
-            # 429 / 5xx: retry with backoff
-            if attempt < max_attempts:
-                delay = _backoff_delay(attempt)
-                print(f"  API error (attempt {attempt}/{max_attempts}), "
-                      f"retrying in {delay:.1f}s ...  ({exc})")
-                time.sleep(delay)
-            else:
+                raise
+            if attempt == max_attempts:
                 raise RuntimeError(
                     f"API call failed after {max_attempts} attempts: {exc}"
                 ) from None
-
-    raise RuntimeError(
-        f"API call failed after {max_attempts} attempts: {last_exc}"
-    )
+            delay = _backoff_delay(attempt)
+            print(f"  API error (attempt {attempt}/{max_attempts}), "
+                  f"retrying in {delay:.1f}s ...  ({exc})")
+            time.sleep(delay)
 
 
 # ── Metadata loading ──────────────────────────────────────────────────────────
+
+def _workspace_path(value: str, label: str) -> Path:
+    """An existing path from the command line, which must be inside the current directory."""
+    root = Path.cwd().resolve()
+    path = (root / value).resolve()
+    if not path.is_relative_to(root):
+        sys.exit(f"{label} is outside {root}: {value}")
+    if not path.exists():
+        sys.exit(f"{label} not found: {value}")
+    return path
+
 
 def _read_text(path: Path):
     return path.read_text(encoding="utf-8").strip() if path.exists() else None
@@ -394,9 +392,104 @@ def report_next_step(track: str, app_version: str, sent_for_review: bool) -> Non
             f.write(text + "\n")
 
 
+# ── Steps of one edit ─────────────────────────────────────────────────────────
+
+def load_service_account(text: str) -> TokenManager:
+    try:
+        account = json.loads(text)
+    except json.JSONDecodeError as exc:
+        sys.exit(f"Invalid service account JSON: {exc}")
+    client_email = account.get("client_email")
+    private_key = account.get("private_key")
+    if not client_email or not private_key:
+        sys.exit("Service account JSON must contain 'client_email' and 'private_key'")
+    return TokenManager(client_email, private_key)
+
+
+def update_listings(call, locales: dict) -> None:
+    print("Updating store listings...")
+    for locale, meta in sorted(locales.items()):
+        texts = [meta.get(key) or "" for key in
+                 ("title", "short_description", "full_description")]
+        if any(texts):
+            call(update_listing, locale, *texts)
+        else:
+            print(f"  Skipping listing [{locale}] (all fields empty)")
+
+
+def commit(call, set_release, changes_not_sent_for_review: bool) -> bool:
+    """
+    Commit the edit and return whether it is sent for review. Two cases need a
+    second attempt:
+     * never-published ("draft") apps only accept draft releases, and
+     * Play refuses a plain commit with "Changes cannot be sent for review
+       automatically" when the app publishes only on a manual review request;
+       that commit needs changesNotSentForReview=true.
+    Either way the build still lands in the Console for manual work.
+    """
+    print("Committing edit...")
+    try:
+        call(commit_edit, changes_not_sent_for_review)
+    except EditExpiredError:
+        raise
+    except RuntimeError as exc:
+        message = str(exc)
+        if "draft app" in message.lower():
+            print("\nApp is still in draft state (never published); "
+                  "retrying with a draft release ...")
+            set_release(status="draft")
+            call(commit_edit, changes_not_sent_for_review)
+            print("\nNOTE: Draft release created. Publish the first release "
+                  "manually in the Play Console; automated rollouts work once "
+                  "the app is live.")
+        elif "changesNotSentForReview" in message and not changes_not_sent_for_review:
+            print("\nPlay will not send this change for review automatically; "
+                  "committing with changesNotSentForReview=true ...")
+            call(commit_edit, True)
+            return False
+        else:
+            raise
+    return not changes_not_sent_for_review
+
+
+def run_edit(args, token_manager: TokenManager, aab_file, locales: dict,
+             release_notes: dict) -> None:
+    """Create an edit, fill it and commit it."""
+    print("Creating edit...")
+    edit_id = _call_with_retry(create_edit, token_manager, args.package_name,
+                               max_attempts=args.max_attempts)
+
+    def call(fn, *values, **options):
+        return _call_with_retry(fn, token_manager, args.package_name, edit_id,
+                                *values, max_attempts=args.max_attempts, **options)
+
+    if aab_file:
+        print(f"Uploading AAB ({aab_file})...")
+        version_code = call(upload_aab, aab_file)
+    else:
+        version_code = args.version_code
+        print(f"Using the bundle with versionCode {version_code}, "
+              f"already in Google Play.")
+
+    def set_release(status: str = "completed") -> None:
+        call(set_track, args.track, version_code, args.app_version,
+             release_notes, status=status)
+
+    print(f"Setting track '{args.track}'...")
+    set_release()
+    if args.skip_listings:
+        print("Store listings left alone.")
+    else:
+        update_listings(call, locales)
+    sent_for_review = commit(call, set_release, args.changes_not_sent_for_review)
+
+    print("\nDone -- changes committed.")
+    report_next_step(args.track, args.app_version, sent_for_review)
+
+
 # ── Entry point ───────────────────────────────────────────────────────────────
 
-def main():
+def parse_args():
     parser = argparse.ArgumentParser(
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -425,156 +518,43 @@ def main():
                              "the app and not to a track, so a test release "
                              "must not change it.")
     parser.add_argument("--max-attempts", type=int, default=20)
-    parser.add_argument("--retry-delay", type=int, default=60)
     parser.add_argument("--changes-not-sent-for-review", action="store_true",
                         help="Commit without submitting the change for review "
                              "(Play requires this once the app publishes only "
                              "on a manual review request). The release then "
                              "waits in the Play Console publishing overview.")
-    args = parser.parse_args()
+    return parser.parse_args()
 
-    metadata_dir = Path(args.metadata_dir)
-    aab_file = Path(args.aab_file) if args.aab_file else None
 
-    if not metadata_dir.is_dir():
-        sys.exit(f"Metadata directory not found: {metadata_dir}")
-    if aab_file and not aab_file.is_file():
-        sys.exit(f"AAB file not found: {aab_file}")
-    if args.release_notes and not Path(args.release_notes).is_file():
-        sys.exit(f"Release notes not found: {args.release_notes}")
+def main():
+    args = parse_args()
+    metadata_dir = _workspace_path(args.metadata_dir, "Metadata directory")
+    aab_file = _workspace_path(args.aab_file, "AAB file") if args.aab_file else None
 
-    # ── Parse service account key ─────────────────────────────────────────────
-    try:
-        sa = json.loads(args.service_account_json)
-    except json.JSONDecodeError as exc:
-        sys.exit(f"Invalid service account JSON: {exc}")
-
-    client_email = sa.get("client_email")
-    private_key = sa.get("private_key")
-    if not client_email or not private_key:
-        sys.exit("Service account JSON must contain 'client_email' and 'private_key'")
-
-    # ── Load metadata ─────────────────────────────────────────────────────────
     locales = load_locales(metadata_dir)
     if not locales:
         sys.exit(f"No locale directories found under {metadata_dir}")
     print(f"Locales loaded: {', '.join(sorted(locales))}")
-
-    release_notes = {
-        locale: meta["release_notes"]
-        for locale, meta in locales.items()
-        if meta.get("release_notes")
-    }
     if args.release_notes:
-        release_notes = dict.fromkeys(locales, _read_text(Path(args.release_notes)))
+        notes = _read_text(_workspace_path(args.release_notes, "Release notes"))
+        release_notes = dict.fromkeys(locales, notes)
+    else:
+        release_notes = {locale: meta["release_notes"]
+                         for locale, meta in locales.items()}
 
-    # ── Authenticate ──────────────────────────────────────────────────────────
     print("Authenticating with Google Play...")
-    token_manager = TokenManager(client_email, private_key)
+    token_manager = load_service_account(args.service_account_json)
     token_manager.get_token()  # Force initial token fetch
     print("Authenticated.")
 
-    rc = _call_with_retry  # shorthand
-    max_attempts   = args.max_attempts
-    retry_delay    = args.retry_delay
-    max_edit_retries = 5
-
-    # ── Edit-based workflow with retry on expiry ──────────────────────────────
-    # If the edit expires mid-workflow, the outer loop creates a fresh edit and
-    # replays all steps (upload, track, listings, commit).
-    for edit_attempt in range(1, max_edit_retries + 1):
+    # An edit can expire halfway. A fresh one then repeats every step.
+    max_edits = 5
+    for attempt in range(1, max_edits + 1):
         try:
-            # Step 1 — Create edit
-            print("Creating edit...")
-            edit_id = rc(create_edit, token_manager, args.package_name,
-                         max_attempts=max_attempts, retry_delay=retry_delay)
-
-            # Step 2 — Upload the AAB, or keep the one Google Play already has
-            if aab_file:
-                print(f"Uploading AAB ({aab_file})...")
-                version_code = rc(upload_aab, token_manager, args.package_name,
-                                  edit_id, aab_file,
-                                  max_attempts=max_attempts, retry_delay=retry_delay)
-            else:
-                version_code = args.version_code
-                print(f"Using the bundle with versionCode {version_code}, "
-                      f"already in Google Play.")
-
-            # Step 3 — Set track
-            print(f"Setting track '{args.track}'...")
-            rc(set_track, token_manager, args.package_name, edit_id,
-               args.track, version_code, args.app_version, release_notes,
-               max_attempts=max_attempts, retry_delay=retry_delay)
-
-            # Step 4 — Update listings
-            print("Store listings left alone." if args.skip_listings
-                  else "Updating store listings...")
-            for locale, meta in [] if args.skip_listings else sorted(locales.items()):
-                title = meta.get("title") or ""
-                short_desc = meta.get("short_description") or ""
-                full_desc  = meta.get("full_description") or ""
-                if not any([title, short_desc, full_desc]):
-                    print(f"  Skipping listing [{locale}] (all fields empty)")
-                    continue
-                rc(update_listing, token_manager, args.package_name,
-                   edit_id, locale, title, short_desc, full_desc,
-                   max_attempts=max_attempts, retry_delay=retry_delay)
-
-            # Step 5 — Commit. Two cases need a second attempt:
-            #  * never-published ("draft") apps only accept draft releases, and
-            #  * Play refuses a plain commit with "Changes cannot be sent for
-            #    review automatically" when the app publishes only on a manual
-            #    review request; that commit needs changesNotSentForReview=true.
-            # Either way the build still lands in the Console for manual work.
-            print("Committing edit...")
-            sent_for_review = not args.changes_not_sent_for_review
-            try:
-                rc(commit_edit, token_manager, args.package_name, edit_id,
-                   max_attempts=max_attempts, retry_delay=retry_delay,
-                   changes_not_sent_for_review=args.changes_not_sent_for_review)
-            except RuntimeError as exc:
-                message = str(exc)
-                if "draft app" in message.lower():
-                    print("\nApp is still in draft state (never published); "
-                          "retrying with a draft release ...")
-                    rc(set_track, token_manager, args.package_name, edit_id,
-                       args.track, version_code, args.app_version, release_notes,
-                       max_attempts=max_attempts, retry_delay=retry_delay,
-                       status="draft")
-                    rc(commit_edit, token_manager, args.package_name, edit_id,
-                       max_attempts=max_attempts, retry_delay=retry_delay,
-                       changes_not_sent_for_review=args.changes_not_sent_for_review)
-                    print("\nNOTE: Draft release created. Publish the first "
-                          "release manually in the Play Console; automated "
-                          "rollouts work once the app is live.")
-                elif "changesNotSentForReview" in message and not args.changes_not_sent_for_review:
-                    # The app must not be auto-submitted; commit the same edit again
-                    # with the query parameter Play asked for.
-                    print("\nPlay will not send this change for review "
-                          "automatically; committing with "
-                          "changesNotSentForReview=true ...")
-                    rc(commit_edit, token_manager, args.package_name, edit_id,
-                       max_attempts=max_attempts, retry_delay=retry_delay,
-                       changes_not_sent_for_review=True)
-                    sent_for_review = False
-                else:
-                    raise
-
-            print("\nDone -- changes committed.")
-            report_next_step(args.track, args.app_version, sent_for_review)
+            run_edit(args, token_manager, aab_file, locales, release_notes)
             return
-
         except EditExpiredError:
-            if edit_attempt < max_edit_retries:
-                print(f"\nEdit expired (attempt {edit_attempt}/"
-                      f"{max_edit_retries}), creating a fresh edit and "
-                      f"retrying ...\n")
-            else:
-                sys.exit(
-                    f"Edit expired after {max_edit_retries} retries. "
-                    f"Aborting."
-                )
-
+            print(f"\nEdit expired (attempt {attempt}/{max_edits}).\n")
         except RuntimeError as exc:
             if "409" in str(exc):
                 sys.exit(
@@ -584,6 +564,7 @@ def main():
                     f"rebuild.\n\nDetails: {exc}"
                 )
             raise
+    sys.exit(f"Edit expired {max_edits} times. Aborting.")
 
 
 if __name__ == "__main__":
