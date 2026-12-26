@@ -76,7 +76,8 @@ jobs:
       MSBUILDDISABLENODEREUSE: '1'
       DOTNET_NOLOGO: 'true'
       DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
-      PLATFORM: ${{ inputs.platform }}
+      # Not PLATFORM: MSBuild would take that as its property Platform and build into another folder.
+      APPLE_PLATFORM: ${{ inputs.platform }}
       PROJECT: ${{ inputs.project }}
       SIGN: ${{ secrets.distribution-certificate != '' && secrets.distribution-certificate-password != '' && secrets.provisioning-profile != '' && (inputs.platform == 'ios' || (secrets.installer-certificate != '' && secrets.installer-certificate-password != '')) }}
     steps:
@@ -86,12 +87,12 @@ jobs:
           HAS_ACCOUNT: ${{ inputs.apple-id != '' && secrets.app-password != '' }}
         run: |
           set -euo pipefail
-          case "$PLATFORM" in ios | maccatalyst) ;; *) echo "::error::The platform is ios or maccatalyst, not '$PLATFORM'."; exit 1 ;; esac
+          case "$APPLE_PLATFORM" in ios | maccatalyst) ;; *) echo "::error::The platform is ios or maccatalyst, not '$APPLE_PLATFORM'."; exit 1 ;; esac
           if [ "$UPLOAD" = true ] && [ "$SIGN$HAS_ACCOUNT" != truetrue ]; then
             echo "::error::An upload to TestFlight needs the certificates, their passwords, the provisioning profile, apple-id and app-password."
             exit 1
           elif [ "$SIGN" != true ]; then
-            echo "::warning::$PLATFORM is built unsigned, as a test of the build."
+            echo "::warning::$APPLE_PLATFORM is built unsigned, as a test of the build."
           fi
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,21 +143,21 @@ jobs:
       - name: Build the app
         env:
           VERSION: ${{ inputs.version }}
-          BUILD_NUMBER: ${{ inputs.build-number }}
+          BUILD_VERSION: ${{ inputs.build-number }}
         run: |
           set -euo pipefail
-          tfm=$(grep -oE "net[0-9]+\.[0-9]+-$PLATFORM" "$PROJECT" | head -1 || true)
-          [ -n "$tfm" ] || { echo "::error::$PROJECT has no target framework for $PLATFORM."; exit 1; }
+          tfm=$(grep -oE "net[0-9]+\.[0-9]+-$APPLE_PLATFORM" "$PROJECT" | head -1 || true)
+          [ -n "$tfm" ] || { echo "::error::$PROJECT has no target framework for $APPLE_PLATFORM."; exit 1; }
           options=(-f "$tfm" -c Release
             -p:Version="$VERSION" -p:AssemblyVersion="$VERSION.0" -p:FileVersion="$VERSION.0" -p:InformationalVersion="$VERSION"
-            -p:PackageVersion="$VERSION" -p:ApplicationDisplayVersion="$VERSION" -p:ApplicationVersion="$BUILD_NUMBER")
+            -p:PackageVersion="$VERSION" -p:ApplicationDisplayVersion="$VERSION" -p:ApplicationVersion="$BUILD_VERSION")
           if [ "$SIGN" = true ]; then
             options+=(-p:CodesignKey="$CODESIGN_KEY" -p:CodesignProvision="$CODESIGN_PROVISION")
           else
             options+=(-p:EnableCodeSigning=false -p:CodesignKey= -p:CodesignProvision=)
           fi
 
-          if [ "$PLATFORM" = ios ]; then
+          if [ "$APPLE_PLATFORM" = ios ]; then
             if [ "$SIGN" != true ]; then options+=(-p:ArchiveOnBuild=false -p:BuildIpa=false); fi
             dotnet publish "$PROJECT" -p:RuntimeIdentifier=ios-arm64 "${options[@]}"
             exit 0
