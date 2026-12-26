@@ -49,6 +49,48 @@ var storageAccountItems = filter(assignments, item => item.scope == 'storageAcco
 var applicationInsightsItems = filter(assignments, item => item.scope == 'applicationInsights')
 var frontDoorEndpointItems = filter(assignments, item => item.scope == 'frontDoorEndpoint')
 
+resource appServicePlan 'Microsoft.Web/serverfarms@2025-03-01' existing = [
+  for item in appServicePlanItems: {
+    name: item.name!
+  }
+]
+
+resource site 'Microsoft.Web/sites@2025-03-01' existing = [
+  for item in siteItems: {
+    name: item.name!
+  }
+]
+
+resource containerAppJob 'Microsoft.App/jobs@2025-01-01' existing = [
+  for item in containerAppJobItems: {
+    name: item.name!
+  }
+]
+
+resource containerRegistry 'Microsoft.ContainerRegistry/registries@2025-04-01' existing = [
+  for item in containerRegistryItems: {
+    name: item.name!
+  }
+]
+
+resource storageAccount 'Microsoft.Storage/storageAccounts@2025-08-01' existing = [
+  for item in storageAccountItems: {
+    name: item.name!
+  }
+]
+
+resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = [
+  for item in applicationInsightsItems: {
+    name: item.name!
+  }
+]
+
+resource frontDoorEndpoint 'Microsoft.Cdn/profiles/afdEndpoints@2025-06-01' existing = [
+  for item in frontDoorEndpointItems: {
+    name: item.name!
+  }
+]
+
 resource onResourceGroup 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for item in filter(assignments, item => item.scope == 'resourceGroup'): {
     name: guid(resourceGroup().id, principalId, item.role)
@@ -57,12 +99,6 @@ resource onResourceGroup 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
       principalType: principalType
       roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
-  }
-]
-
-resource appServicePlan 'Microsoft.Web/serverfarms@2025-03-01' existing = [
-  for item in appServicePlanItems: {
-    name: item.name!
   }
 ]
 
@@ -78,12 +114,6 @@ resource onAppServicePlan 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   }
 ]
 
-resource site 'Microsoft.Web/sites@2025-03-01' existing = [
-  for item in siteItems: {
-    name: item.name!
-  }
-]
-
 resource onSite 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for (item, index) in siteItems: {
     name: guid(site[index].id, principalId, item.role)
@@ -93,12 +123,6 @@ resource onSite 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
       principalType: principalType
       roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
-  }
-]
-
-resource containerAppJob 'Microsoft.App/jobs@2025-01-01' existing = [
-  for item in containerAppJobItems: {
-    name: item.name!
   }
 ]
 
@@ -114,12 +138,6 @@ resource onContainerAppJob 'Microsoft.Authorization/roleAssignments@2022-04-01' 
   }
 ]
 
-resource containerRegistry 'Microsoft.ContainerRegistry/registries@2025-04-01' existing = [
-  for item in containerRegistryItems: {
-    name: item.name!
-  }
-]
-
 resource onContainerRegistry 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for (item, index) in containerRegistryItems: {
     name: guid(containerRegistry[index].id, principalId, item.role)
@@ -129,12 +147,6 @@ resource onContainerRegistry 'Microsoft.Authorization/roleAssignments@2022-04-01
       principalType: principalType
       roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
-  }
-]
-
-resource storageAccount 'Microsoft.Storage/storageAccounts@2025-08-01' existing = [
-  for item in storageAccountItems: {
-    name: item.name!
   }
 ]
 
@@ -150,12 +162,6 @@ resource onStorageAccount 'Microsoft.Authorization/roleAssignments@2022-04-01' =
   }
 ]
 
-resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing = [
-  for item in applicationInsightsItems: {
-    name: item.name!
-  }
-]
-
 resource onApplicationInsights 'Microsoft.Authorization/roleAssignments@2022-04-01' = [
   for (item, index) in applicationInsightsItems: {
     name: guid(applicationInsights[index].id, principalId, item.role)
@@ -165,12 +171,6 @@ resource onApplicationInsights 'Microsoft.Authorization/roleAssignments@2022-04-
       principalType: principalType
       roleDefinitionId: subscriptionResourceId(roleDefinitionType, item.role)
     }
-  }
-]
-
-resource frontDoorEndpoint 'Microsoft.Cdn/profiles/afdEndpoints@2025-06-01' existing = [
-  for item in frontDoorEndpointItems: {
-    name: item.name!
   }
 ]
 
