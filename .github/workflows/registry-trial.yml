@@ -1,0 +1,60 @@
+# Trial, not for main: can the modules live on GitHub Container Registry?
+name: Registry trial
+on:
+  push:
+    branches: [claude/ghcr-trial]
+permissions: {}
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TARGET: ghcr.io/i-synergy/bicep-trial/log-analytics
+      VERSION: 0.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Bicep CLI
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o bicep https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64
+          chmod +x bicep && sudo mv bicep /usr/local/bin/bicep
+          mkdir -p /tmp/pub /tmp/alias /tmp/public
+          echo '{"experimentalFeaturesEnabled":{"ociEnabled":true}}' > /tmp/pub/bicepconfig.json
+          printf 'param name string\noutput greeting string = name\n' > /tmp/pub/module.bicep
+      - name: Publish, then publish the same version again
+        env:
+          DOCKER_REGISTRY: ghcr.io
+          DOCKER_USERNAME: ${{ github.actor }}
+          DOCKER_PASSWORD: ${{ github.token }}
+        run: |
+          cd /tmp/pub
+          bicep publish module.bicep --target "br:$TARGET:$VERSION"
+          bicep publish module.bicep --target "br:$TARGET:$VERSION" && echo "SAME VERSION ACCEPTED" || echo "SAME VERSION REFUSED"
+      - name: Restore through an alias, signed in
+        env:
+          DOCKER_REGISTRY: ghcr.io
+          DOCKER_USERNAME: ${{ github.actor }}
+          DOCKER_PASSWORD: ${{ github.token }}
+        run: |
+          cd /tmp/alias; rm -rf ~/.bicep/br
+          echo '{"experimentalFeaturesEnabled":{"ociEnabled":true},"moduleAliases":{"br":{"isynergy":{"registry":"ghcr.io","modulePath":"i-synergy/bicep-trial"}}}}' > bicepconfig.json
+          printf "module m 'br/isynergy:log-analytics:%s' = {\n  name: 'm'\n  params: { name: 'x' }\n}\n" "$VERSION" > main.bicep
+          bicep build main.bicep --stdout | jq -r '"ALIAS OK \(.resources|length)"'
+      - name: The new package must be private without a sign-in
+        run: |
+          cd /tmp/alias; rm -rf ~/.bicep/br
+          bicep build main.bicep --stdout >/dev/null 2>e.txt && echo "ANONYMOUS WORKED" || { echo "ANONYMOUS REFUSED"; grep -v '^   at' e.txt | tail -3 | cut -c1-400; }
+      - name: Restore somebody's public module without a sign-in
+        if: always()
+        run: |
+          cd /tmp/public; rm -rf ~/.bicep/br
+          M="import * as naming from 'br/lib:naming:0.2.0'
+          output n string = naming.resourceName('resource_group', ['a','b','uksouth'])"
+          echo "$M" > main.bicep
+          L='"moduleAliases":{"br":{"lib":{"registry":"ghcr.io","modulePath":"ljfio/bicep-modules"}}}'
+          echo "{\"experimentalFeaturesEnabled\":{\"ociEnabled\":true},$L}" > bicepconfig.json
+          for i in 1 2 3; do rm -rf ~/.bicep/br; bicep build main.bicep --stdout >/dev/null && echo "PUBLIC ANONYMOUS OK $i"; done
+          rm -rf ~/.bicep/br; echo "{$L}" > bicepconfig.json
+          bicep build main.bicep --stdout >/dev/null 2>e.txt && echo "WITHOUT THE FLAG OK" || echo "WITHOUT THE FLAG REFUSED"
