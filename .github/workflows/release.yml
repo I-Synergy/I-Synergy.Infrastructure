@@ -28,7 +28,9 @@ on:
       - modules/**
       - .github/workflows/publish-*.yml
       - .github/workflows/release-*.yml
-      - scripts/google-play-upload.py
+      - .github/workflows/github-release.yml
+      - scripts/*.py
+      - scripts/*.sh
   workflow_dispatch:
 
 # No workflow-wide permissions: each job requests only what it needs.

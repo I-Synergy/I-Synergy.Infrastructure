@@ -1,0 +1,63 @@
+# Shared workflow: keeps one GitHub release per version, in the same form in every repository. It gets a tag and a pre-release
+# when the version reaches a test track, and becomes the full release once it goes live. See README.md, "Releases on GitHub".
+#
+# Call it as the last job, with every publishing job in "needs" and with permission to write contents.
+name: GitHub release
+
+on:
+  workflow_call:
+    inputs:
+      stage:
+        description: test makes a pre-release, live makes the full release
+        type: string
+        required: true
+      version:
+        description: Version that was published, for example 2026.11225.11412
+        type: string
+        required: true
+      commit:
+        description: Commit the version was built from. Without it, the commit of the calling run counts
+        type: string
+        default: ''
+      targets:
+        description: 'One line for each target: "<job>: <name in the release>"'
+        type: string
+        required: true
+      results:
+        description: Always toJSON(needs). Only a target whose job succeeded is named
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  release:
+    name: Publish the release on GitHub
+    concurrency:
+      group: github-release-${{ inputs.version }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # Creates the tag and the release.
+    steps:
+      # The script comes from the same commit as this workflow.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: scripts
+          persist-credentials: false
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STAGE: ${{ inputs.stage }}
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit || github.sha }}
+          TARGETS: ${{ inputs.targets }}
+          RESULTS: ${{ inputs.results }}
+        run: |
+          set -euo pipefail
+          python3 scripts/github-release.py --stage "$STAGE" --version "$VERSION" --commit "$COMMIT" \
+            --targets "$TARGETS" --results "$RESULTS" | tee -a "$GITHUB_STEP_SUMMARY"

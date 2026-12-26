@@ -83,4 +83,7 @@ jobs:
             -ignore 'property "workflow_(repository|sha)" is not defined'
 
       - name: Check the scripts
-        run: python3 -m py_compile scripts/*.py
+        run: |
+          set -euo pipefail
+          python3 -m py_compile scripts/*.py
+          shellcheck scripts/*.sh

@@ -191,6 +191,7 @@ and later the same build to production.
 | Target | Test track | Production |
 |---|---|---|
 | Android | `publish-android.yml`: builds, signs and uploads to the internal track of Google Play | `release-android.yml` |
+| iOS, macOS | `publish-apple.yml`: builds, signs and uploads to TestFlight. Called once for each platform | `release-apple.yml` |
 
 ```yaml
 jobs:
@@ -209,18 +210,62 @@ jobs:
       keystore-password: ${{ secrets.GooglePlayKeystorePassword }}
       key-password: ${{ secrets.GooglePlayKeyPassword }}
       service-account: ${{ secrets.GooglePlayServiceAccountKey }}
+
+  ios:
+    uses: I-Synergy/I-Synergy.Infrastructure/.github/workflows/publish-apple.yml@<commit> # v<version>
+    with:
+      platform: ios # or maccatalyst, which also needs the two installer-certificate secrets
+      project: src/MyApp/MyApp.csproj
+      version: 2026.11225.11412
+      build-number: 62345678
+      upload: true
+      apple-id: ${{ vars.AppleId }}
+    secrets:
+      distribution-certificate: ${{ secrets.AppleDistributionCertBase64 }}
+      distribution-certificate-password: ${{ secrets.AppleDistributionCertPassword }}
+      provisioning-profile: ${{ secrets.AppleiOSProvisioningProfileBase64 }}
+      app-password: ${{ secrets.AppleIdAppPassword }}
 ```
 
 - **Pin a commit**, with the version behind it as a comment. The workflow gets the signing key, so a project must choose
   itself when it takes a new version. Dependabot proposes updates.
 - **Pass secrets by name.** `secrets: inherit` works only inside one organization and passes more than is needed.
-- Without `upload` the bundle only stays with the run for seven days. Without the keystore the build is an unsigned test.
+- Without `upload` the package only stays with the run for seven days. Without the signing secrets the build is an unsigned
+  test.
 - `metadata` holds a folder for each language, such as `en-US`, with `title.txt`, `short_description.txt`,
-  `full_description.txt` and `release_notes.txt`. `release-notes` names one file for all languages instead of the last one.
-  Only `release-android.yml` changes the store page.
+  `full_description.txt` and `release_notes.txt` for Google Play. For the App Store these are `name.txt`, `subtitle.txt`,
+  `description.txt`, `keywords.txt`, `support_url.txt`, `promotional_text.txt` and `release_notes.txt`. `release-notes` names
+  one file for all languages instead of the last one. Only the release workflows change the store page.
+- **Apple:** the names of the certificates and the profile are read from the files. The build looks for the Xcode that the
+  .NET SDK needs and stops when the Mac does not have it. `runner` can name a self-hosted Mac.
 - The project needs a `global.json`, because the build takes its .NET SDK from there.
 - An upload that has started always finishes. A newer build stops an older one with the same goal on the same branch, through
-  the concurrency group `publish-build-android-<Test or Build only>-<ref>`.
+  the concurrency group `publish-build-<android, ios or maccatalyst>-<Test or Build only>-<ref>`.
+
+### Releases on GitHub
+
+Everything that is published gets a GitHub release, in the same form in every repository: one tag and one release per version.
+`github-release.yml` makes a pre-release when a version reaches a test track, and turns the same one into the full release once
+the version goes live. The notes name the targets and list the merged pull requests.
+
+```yaml
+  release:
+    needs: [android, ios]
+    if: ${{ !cancelled() && inputs.upload && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: write
+    uses: I-Synergy/I-Synergy.Infrastructure/.github/workflows/github-release.yml@<commit> # v<version>
+    with:
+      stage: test # or live
+      version: 2026.11225.11412
+      results: ${{ toJSON(needs) }}
+      targets: |
+        android: Google Play internal track
+        ios: TestFlight (iOS)
+```
+
+Only targets whose job succeeded are named; when none did, there is no release. A run that publishes another target of the same
+version adds it to the same release. Pass `commit` when the version was built from another commit than the one of the run.
 
 ## Conventions
 
@@ -260,7 +305,7 @@ az bicep build-params --file examples/main.bicepparam --stdout > /dev/null
 - `az bicep build` over `main.bicep` and every `modules/*.bicep`
 - `az bicep build-params` over `examples/main.bicepparam`
 - `scripts/publish-modules.ps1 -Version 0.0.0 -SkipPublish` as an end-to-end dry run
-- `actionlint` over the workflows and a syntax check of the Python scripts
+- `actionlint` over the workflows and a check of the scripts they use
 
 It needs no Azure credentials, because the checked-in `main.bicep` references `./modules/*`.
 Restoring the generated `dist/main.bicep` (registry references) happens in the release, after publishing.
