@@ -1,0 +1,60 @@
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$BuildNumber,
+
+    [Parameter(Mandatory = $true)]
+    [string]$SourceVersion,
+
+    [Parameter(Mandatory = $false)]
+    [string]$UserEmail = 'github-actions@users.noreply.github.com',
+
+    [Parameter(Mandatory = $false)]
+    [string]$UserName = 'github-actions'
+)
+
+$ErrorActionPreference = 'Stop'
+$tag = "v$BuildNumber"
+
+function Show-ErrorAnnotation {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$Message
+    )
+
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        Write-Host "::error::$Message"
+    }
+    else {
+        Write-Host "##vso[task.logissue type=error]$Message"
+    }
+}
+
+Write-Host "Checking if tag '$tag' already exists locally..."
+$localTagExists = git tag -l "$tag"
+if (-not [string]::IsNullOrWhiteSpace($localTagExists)) {
+    Show-ErrorAnnotation "Tag '$tag' already exists locally"
+    exit 1
+}
+
+Write-Host "Checking if tag '$tag' exists on remote origin..."
+$remoteTagExists = git ls-remote --tags origin "refs/tags/$tag"
+if (-not [string]::IsNullOrWhiteSpace($remoteTagExists)) {
+    Show-ErrorAnnotation "Tag '$tag' already exists on remote"
+    exit 1
+}
+
+git config user.email $UserEmail
+if ($LASTEXITCODE -ne 0) { throw 'Failed to set git user.email' }
+
+git config user.name $UserName
+if ($LASTEXITCODE -ne 0) { throw 'Failed to set git user.name' }
+
+Write-Host "Creating annotated tag '$tag'..."
+git tag -a "$tag" -m "Release $tag" $SourceVersion
+if ($LASTEXITCODE -ne 0) { throw 'Failed to create tag' }
+
+Write-Host "Pushing tag to origin..."
+git push origin "$tag"
+if ($LASTEXITCODE -ne 0) { throw "Failed to push tag '$tag'" }
+
+Write-Host "Tag '$tag' created and pushed successfully."

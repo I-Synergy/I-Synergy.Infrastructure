@@ -1,0 +1,129 @@
+# Release the Bicep module library.
+#
+# Versioning is date-based: yyyy.1MMdd.1HHmm (UTC), computed by
+# scripts/Set-VersionVariables.ps1. The same value becomes the registry version of every module
+# and the `v<version>` git tag.
+#
+# A published version is immutable, so the tag is created only after every module is published and
+# a consumer restore+build succeeds. Re-running a partially published version resumes: modules that
+# already carry the version are skipped, and the tag check stops a completed version from being
+# published again.
+#
+# Azure login uses OIDC (no stored client secret). Required repository secrets:
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID
+# and one repository variable: BICEP_REGISTRY, the name of the Azure container registry that receives
+# the modules, without the domain.
+# The app registration needs a federated credential for this repository and environment
+# `production`, and AcrPush on that registry only.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # Only the modules are published. A change to the pipeline, the scripts, the entry file or the example makes no new
+    # version, and so no updates in the projects that use the modules. Start this workflow by hand to try out a change to it.
+    paths:
+      - modules/**
+  workflow_dispatch:
+
+# No workflow-wide permissions: each job requests only what it needs.
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: write   # create the release tag and the GitHub release
+      id-token: write   # Azure OIDC login
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set date-based build version
+        id: version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $now = (Get-Date).ToUniversalTime()
+          $buildNumber = '{0}.1{1}.1{2}' -f $now.ToString('yyyy'), $now.ToString('MMdd'), $now.ToString('HHmm')
+          Write-Host "Build number: $buildNumber"
+          ./scripts/Set-VersionVariables.ps1 -BuildNumber $buildNumber -BuildReason 'IndividualCI'
+
+      - name: Ensure the release version is new
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VersionPackage }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "v$env:VERSION"
+          if (git tag -l $tag) { throw "Tag $tag already exists locally." }
+          if (git ls-remote --tags origin "refs/tags/$tag") { throw "Tag $tag already exists on origin." }
+          Write-Host "Version $tag is unpublished."
+
+      - name: Install Bicep CLI
+        run: |
+          # az's own installer 404s for this pinned version on hosted runners; use the release asset.
+          curl --proto '=https' --tlsv1.2 -fsSL -o bicep https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64
+          chmod +x bicep
+          sudo mv bicep /usr/local/bin/bicep
+          az config set bicep.use_binary_from_path=true
+          bicep --version
+          az bicep version
+
+      - name: Azure login (OIDC)
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Publish all modules
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VersionPackage }}
+          BICEP_REGISTRY: ${{ vars.BICEP_REGISTRY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:BICEP_REGISTRY) { throw 'Set the repository variable BICEP_REGISTRY to the name of the registry.' }
+          ./scripts/publish-modules.ps1 -RegistryName $env:BICEP_REGISTRY -Version $env:VERSION -SkipExisting
+          if ($LASTEXITCODE -ne 0) { throw 'Publish failed.' }
+
+      - name: Verify consumer restore and build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scratch = Join-Path $env:RUNNER_TEMP 'bicep-consumer'
+          New-Item -ItemType Directory -Force -Path $scratch | Out-Null
+          Copy-Item ./dist/main.bicep, ./dist/main.bicepparam, ./bicepconfig.json -Destination $scratch -Force
+          Push-Location $scratch
+          try {
+            az bicep restore --file main.bicep
+            if ($LASTEXITCODE -ne 0) { throw 'az bicep restore failed.' }
+            az bicep build --file main.bicep --stdout > build.json
+            if ($LASTEXITCODE -ne 0) { throw 'az bicep build failed.' }
+            Write-Host "Consumer build OK: $((Get-Item build.json).Length) bytes"
+          }
+          finally {
+            Pop-Location
+          }
+
+      - name: Create and push release tag
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.VersionPackage }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/New-GitTag.ps1 -BuildNumber $env:VERSION -SourceVersion $env:GITHUB_SHA -UserEmail 'github-actions@users.noreply.github.com' -UserName 'github-actions'
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.VersionPackage }}
+        # The notes list the pull requests merged since the previous release.
+        run: gh release create "v$VERSION" --verify-tag --title "$VERSION" --generate-notes

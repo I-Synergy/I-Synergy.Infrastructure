@@ -1,0 +1,23 @@
+# AI Workspace Manager: resolver cache and platform junctions
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ai/tmp/
+.claude/skills/
+.claude/agents/
+.github/skills/
+.github/agents/
+.github/instructions/
+.github/prompts/
+.claude/commands/
+.claude/instructions/
+.reasonix/skills/
+.reasonix/agents/
+
+# Bicep publish output (regenerate with scripts/publish-modules.ps1)
+dist/
+
+# AI Workspace Manager: resolver cache and platform links
+.claude/rules/*.instructions.md
+.agents/skills/
+.github/hooks/

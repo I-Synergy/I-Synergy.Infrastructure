@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "sources": {
+    "template": {
+      "repo": "I-Synergy/AI",
+      "ref": "2026.11226.10657",
+      "resolve": "remote"
+    },
+    "aspire-skills": {
+      "repo": "microsoft/aspire-skills",
+      "ref": "main",
+      "resolve": "remote",
+      "license": "MIT"
+    },
+    "awesome-copilot": {
+      "repo": "github/awesome-copilot",
+      "ref": "main",
+      "resolve": "remote",
+      "license": "MIT"
+    },
+    "dotnet-maui": {
+      "repo": "dotnet/maui-labs",
+      "ref": "main",
+      "resolve": "remote",
+      "license": "MIT",
+      "paths": {
+        "skill": [
+          "plugins/dotnet-maui/skills"
+        ],
+        "agent": [
+          ".github/agents"
+        ],
+        "instruction": [
+          ".github/instructions"
+        ],
+        "plugin": [],
+        "hook": []
+      }
+    },
+    "dotnet-maui-tooling": {
+      "repo": "dotnet/maui-labs",
+      "ref": "main",
+      "resolve": "remote",
+      "license": "MIT",
+      "paths": {
+        "skill": [
+          "plugins/dotnet-maui-tooling/skills"
+        ],
+        "agent": [],
+        "instruction": [],
+        "plugin": [],
+        "hook": []
+      }
+    },
+    "i-synergy-framework": {
+      "repo": "I-Synergy/I-Synergy.Framework",
+      "ref": "main",
+      "resolve": "remote",
+      "license": "MIT",
+      "paths": {
+        "skill": [
+          "skills"
+        ],
+        "agent": [],
+        "instruction": [],
+        "prompt": [],
+        "plugin": [],
+        "hook": []
+      }
+    }
+  },
+  "clients": [
+    "claude"
+  ],
+  "skills": [
+    "architect",
+    "api-security",
+    "software-security",
+    "security",
+    "code-reviewer",
+    "council",
+    "ubiquitous-language",
+    "usecase-specification",
+    "user-story",
+    "product-discovery",
+    "vertical-slices",
+    "ef-core",
+    "database-migration",
+    "gap-review",
+    "solution-generator",
+    "design-interrogation",
+    "devops-engineer",
+    "verify-config",
+    "skill-creator",
+    "sync-platforms",
+    "upgrade-template"
+  ],
+  "agents": [
+    "architect",
+    "reviewer",
+    "security"
+  ],
+  "instructions": [],
+  "prompts": [],
+  "plugins": [],
+  "hooks": [],
+  "materialize": "copy",
+  "exclude": [],
+  "locked": []
+}

@@ -1,0 +1,215 @@
+# I-Synergy.Infrastructure
+
+Shared Azure infrastructure as code: a versioned Bicep module library, published to an
+Azure container registry and consumed by any project. Everything that differs per organization or
+project is a parameter.
+
+A new project writes **one settings file** and gets an App Service, a database, a container app,
+storage and the environment wiring — from modules that are reviewed once, pinned by version, and
+identical across projects.
+
+## Layout
+
+```
+bicepconfig.json            registry aliases (br:public) and linter rules
+main.bicep                  generic subscription-scope entry template
+modules/                    the library - one concern per file
+  app-service-plan.bicep
+  app-service-container.bicep
+  container-app-environment.bicep
+  container-app.bicep
+  container-app-job.bicep
+  application-insights.bicep
+  key-vault.bicep
+  front-door-profile.bicep
+  front-door-endpoint.bicep
+  sql-server.bicep
+  sql-database.bicep
+  storage-account.bicep
+examples/main.bicepparam    placeholder settings file to copy into a project
+scripts/publish-modules.ps1 build, publish, generate the registry-referencing entry file
+scripts/Set-VersionVariables.ps1 date-based version
+scripts/New-GitTag.ps1      create and push the release tag
+.github/workflows/ci.yml      build-only validation on every pull request and on main
+.github/workflows/release.yml date-based publish and tag on main
+```
+
+## Modules
+
+Shared modules describe a resource one environment owns once. Resource-specific modules describe a
+per-application resource and reference the shared ones by name.
+
+| Module | Ownership | Creates |
+|---|---|---|
+| `app-service-plan` | shared (optional) | Linux App Service plan; `create: false` references an existing one |
+| `app-service-container` | resource-specific | Linux container site on a plan |
+| `container-app-environment` | shared | Container Apps environment, optionally with Log Analytics |
+| `container-app` | resource-specific | Container App with probes, traffic and scaling |
+| `container-app-job` | resource-specific | Run-to-completion job with Manual or Schedule trigger |
+| `application-insights` | shared | Workspace-based Application Insights component |
+| `key-vault` | shared | Vault with RBAC, soft delete, purge protection and network rules |
+| `front-door-profile` | shared | Front Door profile, which carries the base fee |
+| `front-door-endpoint` | resource-specific | Endpoint, origin group, origins and route on a profile |
+| `storage-account` | resource-specific | Storage account and blob containers |
+| `sql-server` | shared (optional) | SQL server and its databases |
+| `sql-database` | resource-specific | Database on an existing SQL server |
+
+Identity and authentication settings:
+
+| Module | Parameter | Default | Effect |
+|---|---|---|---|
+| `app-service-container` | `identityType` | `SystemAssigned` | Managed identity of the site |
+| `app-service-container` | `authSettings` | empty | Configures App Service authentication (`authsettingsV2`) |
+| `container-app`, `front-door-profile`, `sql-server`, `storage-account` | `identityType` | `SystemAssigned` | Managed identity of the resource; `None` removes it |
+| `sql-database` | `userAssignedIdentityId` | empty | User-assigned identity of the database |
+| `sql-server` | `databaseUserAssignedIdentityId` | empty | User-assigned identity of each database |
+
+Check these before upgrading an existing deployment:
+
+- Identity values are applied as written. An identity that was assigned outside this template is
+  replaced by the parameter value.
+- `storage-account` declares Microsoft-managed encryption. An account that was switched to a
+  customer-managed key outside this template is reset to Microsoft-managed keys on redeploy.
+- `requireInfrastructureEncryption` cannot be changed after the storage account is created.
+
+`.sonarcloud.properties` limits SonarQube Cloud to the module library; `.ai/` is not analysed.
+
+The entry template merges an Application Insights connection string into the App Service
+`appSettings` and the Container App `environmentVariables` when `insights.deploy` is true, and
+passes through an existing connection string when it is false.
+
+## Releasing and versioning
+
+Releases are automated by `.github/workflows/release.yml` on every push to `main` that changes a file in `modules`.
+A change to only the pipeline, the scripts or the example makes no new version.
+
+**Date-based versioning:** `yyyy.1MMdd.1HHmm` in UTC, computed by
+`scripts/Set-VersionVariables.ps1` (for example `2026.11115.11913`). The leading `1` keeps every
+segment non-zero and sortable. The same value is the registry version of every module and the git
+tag:
+
+```
+release 2026.11115.11913  ->  bicep/<module>:2026.11115.11913  ->  tag v2026.11115.11913
+```
+
+A release:
+
+1. computes the version and fails if `v<version>` already exists;
+2. logs in to Azure with OIDC (no stored secret);
+3. builds every module, then publishes with `-SkipExisting` — a rerun after a partial publish
+   resumes instead of rewriting an immutable version;
+4. rewrites `dist/main.bicep`, then restores and builds it from a scratch directory to prove a
+   consumer can resolve the published modules;
+5. creates and pushes the annotated `v<version>` tag only after that verification passes, and publishes
+   the GitHub release of that version with the pull requests since the previous one.
+
+The release logs in with OIDC federation, so no client secret is stored or rotated. It needs the
+repository secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`, and the app
+registration needs a federated credential for this repository and the `production` environment,
+with **AcrPush** on the registry only. The repository variable `BICEP_REGISTRY` holds the name of the
+registry, without the domain.
+
+Third-party actions are pinned to a full commit SHA (Dependabot keeps the pins current), and
+permissions are granted per job, not per workflow.
+
+Two permissions/pins are load-bearing:
+
+- The release job needs `contents: write` to push the tag. Tag protection rules must allow the
+  `github-actions` actor, otherwise a run publishes a version it cannot tag.
+- The Bicep CLI is pinned to **0.49.2** in both workflows. A different Bicep build pruned existing
+  registry tags when publishing a new version, which would break consumers pinned to older
+  versions.
+
+Manual publish remains available for a hotfix or a backfill:
+
+```powershell
+pwsh -File scripts/publish-modules.ps1 -RegistryName myregistry -Version 2026.11115.11913 # build + publish + dist/
+pwsh -File scripts/publish-modules.ps1 -Version 2026.11115.11913 -SkipPublish              # build only
+```
+
+- Target: `br:<registry>.azurecr.io/bicep/<module>:<version>`.
+- Every module is built before anything is published, so a broken module never reaches the registry.
+- `dist/` is generated and gitignored: `main.bicep` with the `./modules/...` references rewritten
+  to the versioned registry form, plus the example settings file.
+
+**Version policy:** a published version is immutable. Consumers pin an exact version — there is no
+floating `latest` for infrastructure. Every module is published under a date version.
+
+## Consuming
+
+A project needs three things: the registry alias, a settings file, and a deploy step.
+
+```json
+// bicepconfig.json in the consuming repository
+"moduleAliases": {
+  "br": {
+    "public": { "registry": "mcr.microsoft.com", "modulePath": "bicep" },
+    "shared": { "registry": "myregistry.azurecr.io", "modulePath": "bicep" }
+  }
+}
+```
+
+```bicep
+module api 'br:shared:app-service-container:2026.11115.11857' = { ... }
+```
+
+Or copy the generated `dist/main.bicep` as the project's entry file and `dist/main.bicepparam`
+as its settings file (its `using` line already points at `./main.bicep`), then:
+
+```bash
+az deployment sub what-if -l westeurope -f infra/main.bicep -p infra/main.bicepparam
+az deployment sub create   -l westeurope -f infra/main.bicep -p infra/main.bicepparam
+```
+
+This repository can be public while the registry stays private. An organization without access to that
+registry publishes the modules to its own with `scripts/publish-modules.ps1`.
+
+Consuming requires `az bicep restore` against the registry, which is AAD-authenticated: builds and
+`what-if` need an authenticated Azure CLI, not just the Bicep compiler.
+
+## Conventions
+
+- **Never hard-code a secret.** Passwords and workspace keys are `@secure()` parameters supplied at
+  deploy time. Settings files hold names, SKUs and flags only.
+- **Shared resources are opt-in.** Shared modules create their resource only when the deployment
+  asks (`plan.create`, `environment.deploy`, `frontDoor.deployProfile`, `insights.deploy`,
+  `keyVault.deploy`); per-application modules reference them and never recreate them. The container
+  registry is always referenced, never created.
+- **Shared vs resource-specific is explicit.** Shared modules (`app-service-plan`,
+  `container-app-environment`, `application-insights`, `key-vault`, `front-door-profile`) are
+  deployed once per environment; resource-specific modules (`app-service-container`, `container-app`,
+  `container-app-job`, `front-door-endpoint`, `storage-account`, `sql-database`) are added per app.
+- **Container App jobs support Manual and Schedule triggers.** An Event trigger needs consumer and
+  scale configuration that belongs to the event source, so it is not guessed by the module.
+- **Optional collections stay null by default.** `appSettings`, `ipSecurityRestrictions` and
+  `environmentVariables` are left unset unless a caller passes them, so an existing resource is not
+  silently reset by a deployment that only meant to change an image tag.
+- **`sql-database` must be deployed at the server's resource group.** Azure does not allow a child
+  resource to be deployed into a scope other than the deployment's own (BCP165).
+- **The Container Apps environment is opt-in.** Updating a managed environment restarts every app
+  on it; keep it out of the per-release path.
+- **Do not codify a SQL server you do not own.** `sql-database` references an existing server and
+  therefore never needs the administrator password.
+
+## Validating a change
+
+```bash
+for f in main.bicep modules/*.bicep; do az bicep build --file "$f" --stdout > /dev/null || echo "FAIL $f"; done
+az bicep build-params --file examples/main.bicepparam --stdout > /dev/null
+```
+
+`scripts/publish-modules.ps1 -SkipPublish` does the same across the whole library.
+
+`.github/workflows/ci.yml` runs those checks on every pull request and on `main`:
+
+- `az bicep build` over `main.bicep` and every `modules/*.bicep`
+- `az bicep build-params` over `examples/main.bicepparam`
+- `scripts/publish-modules.ps1 -Version 0.0.0 -SkipPublish` as an end-to-end dry run
+
+It needs no Azure credentials, because the checked-in `main.bicep` references `./modules/*`.
+Restoring the generated `dist/main.bicep` (registry references) is the only step that requires an
+authenticated Azure CLI, so it stays a manual check after publishing.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

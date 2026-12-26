@@ -1,0 +1,239 @@
+// =============================================================================
+// CREATE COMMAND
+// Shape: the rendered Items sample (CreateItemCommand, CreateItemCommandHandler), plus owner scoping, which the sample does not have.
+// OwnerId is an individual parameter. The endpoint sets it from the validated token, never from the request.
+// The filter is part of the lookup, so a row of another owner answers as missing (404).
+// =============================================================================
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Create{Entity}/Create{Entity}Command.cs
+
+using ISynergy.Framework.CQRS.Commands;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Create{Entity};
+
+/// <summary>
+/// Command to create one {entity}.
+/// </summary>
+/// <param name="OwnerId">The owner of the {entity}, set by the endpoint from the validated token.</param>
+/// <param name="Name">The name of the {entity}.</param>
+/// <param name="Description">An optional description of the {entity}.</param>
+public sealed record Create{Entity}Command(
+    Guid OwnerId,
+    string Name,
+    string? Description) : ICommand<Create{Entity}Response>;
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Create{Entity}/Create{Entity}Response.cs
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Create{Entity};
+
+/// <summary>
+/// Response containing the identifier of the created {entity}.
+/// </summary>
+/// <param name="{Entity}Id">The identifier of the created {entity}.</param>
+public sealed record Create{Entity}Response(Guid {Entity}Id);
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Create{Entity}/Create{Entity}CommandHandler.cs
+
+using {ApplicationName}.Data.Abstractions;
+using ISynergy.Framework.CQRS.Abstractions.Commands;
+using Microsoft.Extensions.Logging;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Create{Entity};
+
+/// <summary>
+/// Handles the creation of the {entity}.
+/// </summary>
+public sealed class Create{Entity}CommandHandler(
+    IDataContext dataContext,
+    ILogger<Create{Entity}CommandHandler> logger)
+    : ICommandHandler<Create{Entity}Command, Create{Entity}Response>
+{
+    /// <inheritdoc />
+    public async Task<Create{Entity}Response> HandleAsync(
+        Create{Entity}Command command,
+        CancellationToken cancellationToken = default)
+    {
+        var entity = new Entities.{Entity}
+        {
+            {Entity}Id = Guid.NewGuid(),
+            OwnerId = command.OwnerId,
+            Name = command.Name,
+            Description = command.Description,
+            CreatedAt = DateTimeOffset.UtcNow
+        };
+
+        dataContext.{Entities}.Add(entity);
+        var rowsAffected = await dataContext.SaveChangesAsync(cancellationToken);
+
+        if (rowsAffected == 0)
+        {
+            logger.LogWarning("Creating the {Entity} wrote no rows");
+            throw new DomainRefusalException("The {entity} could not be created.");
+        }
+
+        logger.LogInformation("Created {Entity} {EntityId}", entity.{Entity}Id);
+        return new Create{Entity}Response(entity.{Entity}Id);
+    }
+}
+
+
+// =============================================================================
+// UPDATE COMMAND
+// =============================================================================
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Update{Entity}/Update{Entity}Command.cs
+
+using {ApplicationName}.Common.Enumerations;
+using ISynergy.Framework.CQRS.Commands;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Update{Entity};
+
+/// <summary>
+/// Command to update the {entity}.
+/// </summary>
+/// <param name="{Entity}Id">The identifier of the {entity} to update.</param>
+/// <param name="OwnerId">The owner of the {entity}, set by the endpoint from the validated token.</param>
+/// <param name="Name">The new name.</param>
+/// <param name="Description">The new description.</param>
+/// <param name="Status">The new status.</param>
+public sealed record Update{Entity}Command(
+    Guid {Entity}Id,
+    Guid OwnerId,
+    string Name,
+    string? Description,
+    {Entity}Status Status) : ICommand<Update{Entity}Response>;
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Update{Entity}/Update{Entity}Response.cs
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Update{Entity};
+
+/// <summary>
+/// Response indicating the update succeeded.
+/// </summary>
+/// <param name="Success">True when the update completed.</param>
+public sealed record Update{Entity}Response(bool Success);
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Update{Entity}/Update{Entity}CommandHandler.cs
+
+using {ApplicationName}.Data.Abstractions;
+using ISynergy.Framework.CQRS.Abstractions.Commands;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Update{Entity};
+
+/// <summary>
+/// Handles updating the {entity}.
+/// </summary>
+public sealed class Update{Entity}CommandHandler(
+    IDataContext dataContext,
+    ILogger<Update{Entity}CommandHandler> logger)
+    : ICommandHandler<Update{Entity}Command, Update{Entity}Response>
+{
+    /// <inheritdoc />
+    public async Task<Update{Entity}Response> HandleAsync(
+        Update{Entity}Command command,
+        CancellationToken cancellationToken = default)
+    {
+        var entity = await dataContext.{Entities}.FirstOrDefaultAsync(
+            e => e.{Entity}Id == command.{Entity}Id && e.OwnerId == command.OwnerId,
+            cancellationToken);
+
+        if (entity is null)
+        {
+            logger.LogWarning("{Entity} {EntityId} was not found for update", command.{Entity}Id);
+            throw new ResourceNotFoundException("The {entity} was not found.");
+        }
+
+        // The change tracker detects the mutations; no Update() call is needed. SaveChanges reports zero rows
+        // when the values did not change, which is not a failure, so the row count is not checked here.
+        entity.Name = command.Name;
+        entity.Description = command.Description;
+        entity.Status = command.Status;
+
+        await dataContext.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation("Updated {Entity} {EntityId}", command.{Entity}Id);
+        return new Update{Entity}Response(true);
+    }
+}
+
+
+// =============================================================================
+// DELETE COMMAND
+// =============================================================================
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Delete{Entity}/Delete{Entity}Command.cs
+
+using ISynergy.Framework.CQRS.Commands;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Delete{Entity};
+
+/// <summary>
+/// Command to delete the {entity}.
+/// </summary>
+/// <param name="{Entity}Id">The identifier of the {entity} to delete.</param>
+/// <param name="OwnerId">The owner of the {entity}, set by the endpoint from the validated token.</param>
+public sealed record Delete{Entity}Command(Guid {Entity}Id, Guid OwnerId) : ICommand<Delete{Entity}Response>;
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Delete{Entity}/Delete{Entity}Response.cs
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Delete{Entity};
+
+/// <summary>
+/// Response indicating the deletion succeeded.
+/// </summary>
+/// <param name="Success">True when the row was deleted.</param>
+public sealed record Delete{Entity}Response(bool Success);
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Commands/Delete{Entity}/Delete{Entity}CommandHandler.cs
+
+using {ApplicationName}.Data.Abstractions;
+using ISynergy.Framework.CQRS.Abstractions.Commands;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Commands.Delete{Entity};
+
+/// <summary>
+/// Handles deleting the {entity}.
+/// </summary>
+public sealed class Delete{Entity}CommandHandler(
+    IDataContext dataContext,
+    ILogger<Delete{Entity}CommandHandler> logger)
+    : ICommandHandler<Delete{Entity}Command, Delete{Entity}Response>
+{
+    /// <inheritdoc />
+    public async Task<Delete{Entity}Response> HandleAsync(
+        Delete{Entity}Command command,
+        CancellationToken cancellationToken = default)
+    {
+        var entity = await dataContext.{Entities}.FirstOrDefaultAsync(
+            e => e.{Entity}Id == command.{Entity}Id && e.OwnerId == command.OwnerId,
+            cancellationToken);
+
+        if (entity is null)
+        {
+            logger.LogWarning("{Entity} {EntityId} was not found for deletion", command.{Entity}Id);
+            throw new ResourceNotFoundException("The {entity} was not found.");
+        }
+
+        dataContext.{Entities}.Remove(entity);
+        var rowsAffected = await dataContext.SaveChangesAsync(cancellationToken);
+
+        if (rowsAffected == 0)
+        {
+            logger.LogWarning("Deleting {Entity} {EntityId} wrote no rows", command.{Entity}Id);
+            throw new DomainRefusalException("The {entity} could not be deleted.");
+        }
+
+        logger.LogInformation("Deleted {Entity} {EntityId}", command.{Entity}Id);
+        return new Delete{Entity}Response(true);
+    }
+}

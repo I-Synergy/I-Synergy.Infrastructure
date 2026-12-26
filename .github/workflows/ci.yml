@@ -1,0 +1,55 @@
+# Build-only validation for the module library.
+#
+# No Azure credentials are needed: main.bicep references ./modules/* in this repository, not
+# registry modules, and the example settings file references ./main.bicep. The generated dist/
+# entry file uses registry references and would need `az bicep restore` with an
+# authenticated Azure CLI, so it is not validated here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# A newer run on the same branch or pull request replaces the one before it. release.yml is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# No workflow-wide permissions: each job requests only what it needs.
+permissions: {}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Bicep CLI
+        run: |
+          # az's own installer 404s for this pinned version on hosted runners; use the release asset.
+          curl --proto '=https' --tlsv1.2 -fsSL -o bicep https://github.com/Azure/bicep/releases/download/v0.49.2/bicep-linux-x64
+          chmod +x bicep
+          sudo mv bicep /usr/local/bin/bicep
+          az config set bicep.use_binary_from_path=true
+          bicep --version
+          az bicep version
+
+      - name: Build all Bicep files
+        run: |
+          set -euo pipefail
+          for file in main.bicep modules/*.bicep; do
+            echo "Building $file"
+            az bicep build --file "$file" --stdout > /dev/null
+          done
+
+      - name: Validate example settings file
+        run: az bicep build-params --file examples/main.bicepparam --stdout > /dev/null
+
+      # Also exercises the publish script end to end without touching the registry.
+      - name: Publish dry run
+        shell: pwsh
+        run: ./scripts/publish-modules.ps1 -Version 0.0.0 -SkipPublish

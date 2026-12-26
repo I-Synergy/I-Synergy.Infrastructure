@@ -1,0 +1,146 @@
+// =============================================================================
+// GET BY ID QUERY
+// Shape: the rendered Items sample (GetItemByIdQuery, GetItemByIdQueryHandler), plus owner scoping, which the sample does not have.
+// OwnerId is an individual parameter. The endpoint sets it from the validated token, never from the request.
+// The filter is part of the lookup, so a row of another owner answers as missing (404).
+// The handler projects straight to the model, so no entity leaves the handler.
+// =============================================================================
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Queries/Get{Entity}ById/Get{Entity}ByIdQuery.cs
+
+using ISynergy.Framework.CQRS.Queries;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Queries.Get{Entity}ById;
+
+/// <summary>
+/// Query to retrieve one {entity} by its identifier.
+/// </summary>
+/// <param name="{Entity}Id">The identifier of the {entity} to retrieve.</param>
+/// <param name="OwnerId">The owner of the {entity}, set by the endpoint from the validated token.</param>
+public sealed record Get{Entity}ByIdQuery(Guid {Entity}Id, Guid OwnerId) : IQuery<Get{Entity}ByIdResponse>;
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Queries/Get{Entity}ById/Get{Entity}ByIdResponse.cs
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Queries.Get{Entity}ById;
+
+/// <summary>
+/// Response containing the requested {entity}, or null when it does not exist or belongs to another owner.
+/// </summary>
+/// <param name="{Entity}">The {entity} model, or null.</param>
+public sealed record Get{Entity}ByIdResponse(Models.{Entity}? {Entity});
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Queries/Get{Entity}ById/Get{Entity}ByIdQueryHandler.cs
+
+using {ApplicationName}.Data.Abstractions;
+using ISynergy.Framework.CQRS.Queries;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Queries.Get{Entity}ById;
+
+/// <summary>
+/// Handles retrieving the {entity} by its identifier.
+/// </summary>
+public sealed class Get{Entity}ByIdQueryHandler(
+    IDataContext dataContext,
+    ILogger<Get{Entity}ByIdQueryHandler> logger)
+    : IQueryHandler<Get{Entity}ByIdQuery, Get{Entity}ByIdResponse>
+{
+    /// <inheritdoc />
+    public async Task<Get{Entity}ByIdResponse> HandleAsync(
+        Get{Entity}ByIdQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        logger.LogDebug("Retrieving {Entity} {EntityId}", query.{Entity}Id);
+
+        var model = await dataContext.{Entities}
+            .Where(e => e.{Entity}Id == query.{Entity}Id && e.OwnerId == query.OwnerId)
+            .Select(e => new Models.{Entity}(/* map e to the model constructor, property by property */))
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return new Get{Entity}ByIdResponse(model);
+    }
+}
+
+
+// =============================================================================
+// GET LIST QUERY (one page per call; a list is never returned unbounded)
+// =============================================================================
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Queries/Get{Entities}List/Get{Entities}ListQuery.cs
+
+using ISynergy.Framework.CQRS.Queries;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Queries.Get{Entities}List;
+
+/// <summary>
+/// Query to retrieve one page of the caller's {entities}, ordered by name.
+/// </summary>
+/// <param name="OwnerId">The owner of the {entities}, set by the endpoint from the validated token.</param>
+/// <param name="Page">The one-based page number. A value below 1 is read as 1.</param>
+/// <param name="PageSize">The number of rows requested. A value above the server maximum is reduced to it.</param>
+public sealed record Get{Entities}ListQuery(Guid OwnerId, int Page, int PageSize) : IQuery<Get{Entities}ListResponse>;
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Queries/Get{Entities}List/Get{Entities}ListResponse.cs
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Queries.Get{Entities}List;
+
+/// <summary>
+/// Response containing one page of {entities}, with the paging values the server applied.
+/// </summary>
+/// <param name="Page">The page of {entities}, as models.</param>
+public sealed record Get{Entities}ListResponse(Models.{Entity}Page Page);
+
+
+// File: {ApplicationName}.Domains/Features/{Entities}/Queries/Get{Entities}List/Get{Entities}ListQueryHandler.cs
+
+using {ApplicationName}.Common.Constants;
+using {ApplicationName}.Data.Abstractions;
+using ISynergy.Framework.CQRS.Queries;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+
+namespace {ApplicationName}.Domains.Features.{Entities}.Queries.Get{Entities}List;
+
+/// <summary>
+/// Handles retrieving one page of {entities}.
+/// </summary>
+public sealed class Get{Entities}ListQueryHandler(
+    IDataContext dataContext,
+    ILogger<Get{Entities}ListQueryHandler> logger)
+    : IQueryHandler<Get{Entities}ListQuery, Get{Entities}ListResponse>
+{
+    /// <inheritdoc />
+    public async Task<Get{Entities}ListResponse> HandleAsync(
+        Get{Entities}ListQuery query,
+        CancellationToken cancellationToken = default)
+    {
+        // The bounds are applied here, not only in the endpoint, so every caller gets the same limits.
+        var page = Math.Max(1, query.Page);
+        var pageSize = Math.Clamp(query.PageSize, 1, PagingLimits.MaxPageSize);
+        logger.LogDebug("Retrieving page {Page} of {entities} with {PageSize} rows", page, pageSize);
+
+        // The count is scoped too: an unfiltered total would reveal how many rows other owners have.
+        var totalCount = await dataContext.{Entities}.CountAsync(e => e.OwnerId == query.OwnerId, cancellationToken);
+
+        // Skip takes an int. A page past the end of the data gives an empty list, never an overflow.
+        var skip = (int)Math.Min((long)(page - 1) * pageSize, int.MaxValue);
+
+        // Name, then identifier: rows with equal names keep the same order on every page.
+        var models = await dataContext.{Entities}
+            .Where(e => e.OwnerId == query.OwnerId)
+            .OrderBy(e => e.Name)
+            .ThenBy(e => e.{Entity}Id)
+            .Skip(skip)
+            .Take(pageSize)
+            .Select(e => new Models.{Entity}(/* map e to the model constructor, property by property */))
+            .ToListAsync(cancellationToken);
+
+        logger.LogDebug("Retrieved {Count} of {Total} {entities}", models.Count, totalCount);
+
+        return new Get{Entities}ListResponse(new Models.{Entity}Page(models, page, pageSize, totalCount));
+    }
+}
