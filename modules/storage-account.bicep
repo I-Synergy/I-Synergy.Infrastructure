@@ -30,8 +30,8 @@ param allowSharedKeyAccess bool = false
 @description('Minimum inbound TLS version.')
 param minimumTlsVersion string = 'TLS1_2'
 
-@description('Add a second encryption layer. Can only be chosen when the account is created.')
-param requireInfrastructureEncryption bool = false
+@description('Add a second encryption layer. Can only be chosen when the account is created. For an existing account, pass what it has: Azure refuses a deployment that differs, also when one leaves the setting out and the other says false. Without a value it is left out.')
+param requireInfrastructureEncryption bool?
 
 @description('Blob containers to create, as { name, publicAccess }.')
 param containers array = []
@@ -64,8 +64,7 @@ resource storageAccount 'Microsoft.Storage/storageAccounts@2025-08-01' = {
     minimumTlsVersion: minimumTlsVersion
     encryption: {
       keySource: 'Microsoft.Storage'
-      // Left out when it is off: Azure refuses the property, even with its own default, on an account that was created without it.
-      requireInfrastructureEncryption: requireInfrastructureEncryption ? true : null
+      requireInfrastructureEncryption: requireInfrastructureEncryption
       services: {
         blob: {
           enabled: true
