@@ -97,11 +97,11 @@ Standard SKU is enough.
 | Rule | Blocks | When |
 |---|---|---|
 | `BlockDotFiles` | `/.env`, `/.git/config` and every other name that starts with a dot, except `/.well-known/` | always |
-| `BlockScripts` | `.php`, `.aspx`, `.asp`, `.jsp`, `.cgi`, `.axd` | always |
-| `BlockWordPress` | `/wp-admin`, `/wp-content`, `/wp-json` and the like | always |
+| `BlockScripts` | `.php`, `.aspx`, `.asp`, `.jsp`, `.cgi`, `.axd`, and WordPress: `/wp-admin`, `/wp-content`, `/wp-json` and the like | always |
 | `BlockBackups` | `.sql`, `.bak`, `.zip`, `.yml`, `.yaml`, `.ini`, `.log`, `.config`, `.backup`, `.tfstate` | `blockConfigurationFiles` |
 | `BlockConfigurationScripts` | `/config.json`, `/env.js`, `/appsettings.json` and the like | `blockConfigurationFiles` |
 
+- Front Door accepts at most 5 regular expressions in one policy, and these rules use all 5. Extend a pattern instead of adding a rule.
 - **Leave `blockConfigurationFiles` off** for a site that serves such files itself. A Blazor WebAssembly app loads `/appsettings.json`.
 - Pass the endpoint and each custom domain: a rule only counts for the addresses in `domainIds`. A domain can be in one policy only.
 - It does not help when the service can be reached without Front Door. Limit the origin to the service tag

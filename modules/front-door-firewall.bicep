@@ -5,6 +5,7 @@
 // Resource-specific: one policy for a set of domains that need the same rules. A domain can be in one policy only. It uses
 // custom rules, which the Standard SKU has too. A rule looks at the path and never at the query, because a sign-in carries other
 // addresses in its query. It matches with and without the scheme and host in front of the path, after decoding and in lower case.
+// Front Door accepts at most 5 regular expressions in one policy, and all 5 are in use: extend a pattern instead of adding a rule.
 // scripts/test-firewall-rules.py holds the addresses that must be stopped and those that must pass.
 //
 // Deploy it in the resource group of the profile.
@@ -54,12 +55,9 @@ var scannerRules = [
     except: '${start}\\.well-known(?:[/?]|$)'
   }
   {
+    // /index.php, /trace.axd, and WordPress without an extension: /wp-admin/, /wp-json/.
     name: 'BlockScripts'
-    pattern: '${start}[^?]*\\.(?:php[^a-z]|(?:php|aspx|asp|jsp|cgi|axd)(?:[~/?;]|$))'
-  }
-  {
-    name: 'BlockWordPress'
-    pattern: '${start}${anyFolder}wp-(?:admin|content|includes|json|login|config|cron|sitemap)'
+    pattern: '${start}(?:[^?]*\\.(?:php[^a-z]|(?:php|aspx|asp|jsp|cgi|axd)(?:[~/?;]|$))|${anyFolder}wp-(?:admin|content|includes|json|login|config|cron|sitemap))'
   }
 ]
 

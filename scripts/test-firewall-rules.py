@@ -10,12 +10,12 @@ import re
 import sys
 
 LONGEST = 256  # Characters that Front Door accepts in one pattern
+MOST = 5  # Regular expressions that Front Door accepts in one policy
 
 STOPPED = {
     "BlockDotFiles": ["/.env", "/a/b/.env", "//.env", "/.git/config", "/.aws/credentials", "/x/.well-known/a", "/%2Eenv"],
     "BlockScripts": ["/index.php", "/a/phpinfo.php", "/wp-config.php.bak", "/trace.axd", "/x.ASPX?a=1", "/index.php/a", "/i.php~",
-                     "/.well-known/acme-challenge/index.php"],
-    "BlockWordPress": ["/wp-admin/", "/blog/wp-json/", "/wp-sitemap.xml", "/wp-includes/a.js"],
+                     "/.well-known/acme-challenge/index.php", "/wp-admin/", "/blog/wp-json/", "/wp-sitemap.xml", "/wp-includes/a.js"],
     "BlockBackups": ["/web.config", "/web.config~", "/web.config.bak", "/docker-compose.yml", "/backup.sql.gz", "/a/terraform.tfstate.backup"],
     "BlockConfigurationScripts": ["/config.json", "/env.js", "/appsettings.json", "/appsettings.Production.json", "/firebase-config.json",
                                   "/service-account.json", "/gcp-credentials.json", "/assets/env-config.js?v=1"],
@@ -44,6 +44,8 @@ def main() -> None:
     rules = {rule["name"]: (value(rule["pattern"], variables), value(rule.get("except", ""), variables))
              for rule in variables["scannerRules"] + variables["configurationRules"]}
     problems = [f"{name}: longer than {LONGEST}" for name, patterns in rules.items() if max(map(len, patterns)) > LONGEST]
+    if (count := sum(1 for patterns in rules.values() for pattern in patterns if pattern)) > MOST:
+        problems.append(f"{count} regular expressions, more than {MOST}")
     if rules.keys() != STOPPED.keys():
         problems.append(f"rules without examples, or the other way round: {rules.keys() ^ STOPPED.keys()}")
 

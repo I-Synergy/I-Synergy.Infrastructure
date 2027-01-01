@@ -2,7 +2,8 @@
 //
 // Published to `br/<registry alias>:front-door-endpoint:<version>`.
 //
-// Resource-specific: an endpoint belongs to one application and is added to a shared profile. The
+// Resource-specific: an endpoint is added to a shared profile. Applications can share one when each has its own
+// route name and custom domains; the routes of the others are not declared here, so they stay. The
 // route can bind custom domains that were validated outside the template (DNS validation and
 // certificate issuance are not part of a deployment), so pass their resource ids in.
 targetScope = 'resourceGroup'
@@ -15,6 +16,9 @@ param endpointName string
 
 @description('Origin group name. Defaults to the endpoint name plus a suffix.')
 param originGroupName string = '${endpointName}-origin-group'
+
+@description('Route name. Give each application its own when several share an endpoint. Defaults to the endpoint name.')
+param routeName string = endpointName
 
 @description('Origins as { name, hostName, originHostHeader?, priority?, weight?, httpPort?, httpsPort?, enforceCertificateNameCheck? }.')
 param origins array
@@ -144,7 +148,7 @@ resource origin 'Microsoft.Cdn/profiles/originGroups/origins@2025-04-15' = [
 
 resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15' = {
   parent: endpoint
-  name: endpointName
+  name: routeName
   properties: {
     originGroup: {
       id: originGroup.id
