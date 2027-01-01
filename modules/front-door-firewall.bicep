@@ -56,12 +56,10 @@ var scannerRules = [
   {
     name: 'BlockScripts'
     pattern: '${start}[^?]*\\.(?:php[^a-z]|(?:php|aspx|asp|jsp|cgi|axd)(?:[~/?;]|$))'
-    except: ''
   }
   {
     name: 'BlockWordPress'
     pattern: '${start}${anyFolder}wp-(?:admin|content|includes|json|login|config|cron|sitemap)'
-    except: ''
   }
 ]
 
@@ -69,12 +67,10 @@ var configurationRules = [
   {
     name: 'BlockBackups'
     pattern: '${start}[^?]*\\.(?:(?:sql|bak|zip|yml|yaml|ini|log|config|backup|tfstate)~?|(?:sql|tar)\\.gz)(?:\\?|$)'
-    except: ''
   }
   {
     name: 'BlockConfigurationScripts'
     pattern: '${start}${anyFolder}(?:(?:env|runtime|firebase)-config|config|env|settings|secrets|(?:gcp-)?credentials|service-account|appsettings(?:\\.[a-z]+)?)\\.js(?:on)?(?:\\?|$)'
-    except: ''
   }
 ]
 
@@ -114,14 +110,14 @@ resource policy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@2025-
                 transforms: ['UrlDecode', 'Lowercase']
               }
             ],
-            empty(rule.except)
+            !contains(rule, 'except')
               ? []
               : [
                   {
                     matchVariable: 'RequestUri'
                     operator: 'RegEx'
                     negateCondition: true
-                    matchValue: [rule.except]
+                    matchValue: [rule.?except]
                     transforms: ['UrlDecode', 'Lowercase']
                   }
                 ]
