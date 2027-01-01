@@ -41,7 +41,7 @@ def value(text: str, variables: dict[str, str]) -> str:
 
 def main() -> None:
     variables = json.load(sys.stdin)["variables"]
-    rules = {rule["name"]: (value(rule["pattern"], variables), value(rule["except"], variables))
+    rules = {rule["name"]: (value(rule["pattern"], variables), value(rule.get("except", ""), variables))
              for rule in variables["scannerRules"] + variables["configurationRules"]}
     problems = [f"{name}: longer than {LONGEST}" for name, patterns in rules.items() if max(map(len, patterns)) > LONGEST]
     if rules.keys() != STOPPED.keys():
