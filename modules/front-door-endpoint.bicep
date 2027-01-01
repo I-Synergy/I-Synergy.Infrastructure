@@ -39,7 +39,7 @@ param patternsToMatch array = [
 ])
 param forwardingProtocol string = 'MatchRequest'
 
-@description('Redirect HTTP to HTTPS: Enabled or Disabled.')
+@description('Redirect HTTP to HTTPS: Enabled or Disabled. The route accepts HTTP only to redirect it; Disabled means HTTPS only.')
 @allowed([
   'Enabled'
   'Disabled'
@@ -153,9 +153,7 @@ resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15' = {
     originGroup: {
       id: originGroup.id
     }
-    supportedProtocols: [
-      'Https'
-    ]
+    supportedProtocols: httpsRedirect == 'Enabled' ? ['Http', 'Https'] : ['Https']
     patternsToMatch: patternsToMatch
     forwardingProtocol: forwardingProtocol
     linkToDefaultDomain: resolvedLinkToDefaultDomain
