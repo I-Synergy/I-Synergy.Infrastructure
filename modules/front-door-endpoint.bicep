@@ -149,6 +149,10 @@ resource origin 'Microsoft.Cdn/profiles/originGroups/origins@2025-04-15' = [
 resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15' = {
   parent: endpoint
   name: routeName
+  // Azure refuses a route to an origin group that has no origin yet.
+  dependsOn: [
+    origin
+  ]
   properties: {
     originGroup: {
       id: originGroup.id
@@ -161,10 +165,6 @@ resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15' = {
     enabledState: enabledState
     customDomains: empty(customDomainIds) ? null : routeCustomDomains
   }
-  // Azure refuses a route to an origin group that has no origin yet.
-  dependsOn: [
-    origin
-  ]
 }
 
 output id string = endpoint.id
