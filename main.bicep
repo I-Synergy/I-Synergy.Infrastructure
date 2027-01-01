@@ -190,6 +190,14 @@ type appConfig = {
     patternsToMatch: array
     forwardingProtocol: 'MatchRequest' | 'HttpOnly' | 'HttpsOnly'
     httpsRedirect: 'Enabled' | 'Disabled'
+    @description('Stop scanners on the endpoint and custom domains of this application. Leave it out where another policy protects them.')
+    firewall: {
+      deploy: bool
+      policyName: string
+      mode: 'Prevention' | 'Detection'
+      @description('Also block backups and configuration files. Not for a site that serves /appsettings.json itself.')
+      blockConfigurationFiles: bool
+    }?
     @description('Empty chooses Enabled unless custom domains are bound.')
     linkToDefaultDomain: '' | 'Enabled' | 'Disabled'
   }
@@ -421,6 +429,20 @@ module frontDoorEndpoint './modules/front-door-endpoint.bicep' = if (app.frontDo
     forwardingProtocol: app.frontDoor.forwardingProtocol
     httpsRedirect: app.frontDoor.httpsRedirect
     linkToDefaultDomain: app.frontDoor.linkToDefaultDomain
+    tags: app.tags
+  }
+}
+
+module frontDoorFirewall './modules/front-door-firewall.bicep' = if (app.frontDoor.deployEndpoint && (app.frontDoor.?firewall.?deploy ?? false)) {
+  name: 'front-door-firewall'
+  scope: resourceGroup(app.frontDoor.profileResourceGroup)
+  params: {
+    profileName: app.frontDoor.profileName
+    name: app.frontDoor.firewall!.policyName
+    sku: app.frontDoor.sku
+    domainIds: concat([frontDoorEndpoint!.outputs.id], app.frontDoor.customDomainIds)
+    mode: app.frontDoor.firewall!.mode
+    blockConfigurationFiles: app.frontDoor.firewall!.blockConfigurationFiles
     tags: app.tags
   }
 }
