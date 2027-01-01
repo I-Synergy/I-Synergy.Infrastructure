@@ -147,5 +147,11 @@ param app = {
     forwardingProtocol: 'MatchRequest'
     httpsRedirect: 'Enabled'
     linkToDefaultDomain: ''
+    firewall: {
+      deploy: true
+      policyName: 'myapplicationserviceapi'
+      mode: 'Prevention'
+      blockConfigurationFiles: true // False for a site that serves /appsettings.json itself, such as Blazor WebAssembly.
+    }
   }
 }

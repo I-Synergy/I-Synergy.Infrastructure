@@ -1,0 +1,159 @@
+// Firewall (WAF policy) on a Front Door profile that stops scanners before they reach an origin.
+//
+// Published to `br/<registry alias>:front-door-firewall:<version>`.
+//
+// Resource-specific: one policy for a set of domains that need the same rules. A domain can be in one policy only. It uses
+// custom rules, which the Standard SKU has too. A rule looks at the path and never at the query, because a sign-in carries other
+// addresses in its query. It matches with and without the scheme and host in front of the path, after decoding and in lower case.
+// scripts/test-firewall-rules.py holds the addresses that must be stopped and those that must pass.
+//
+// Deploy it in the resource group of the profile.
+targetScope = 'resourceGroup'
+
+@description('Name of the existing Front Door profile.')
+param profileName string
+
+@description('Policy name, unique within the resource group: letters and digits only, starting with a letter.')
+@minLength(1)
+@maxLength(128)
+param name string
+
+@description('SKU of the profile. The policy must have the same one.')
+@allowed([
+  'Standard_AzureFrontDoor'
+  'Premium_AzureFrontDoor'
+])
+param sku string = 'Standard_AzureFrontDoor'
+
+@description('Resource ids of the endpoints and custom domains to protect. An endpoint stands for its own azurefd.net address only.')
+@minLength(1)
+param domainIds string[]
+
+@description('Prevention blocks. Detection only writes what it would block to the log, which needs diagnostic settings on the profile.')
+@allowed([
+  'Prevention'
+  'Detection'
+])
+param mode string = 'Prevention'
+
+@description('Also block backups and configuration files, such as /backup.zip, /web.config, /config.json and /appsettings.json. Leave it off for a site that serves those itself: a Blazor WebAssembly app loads /appsettings.json.')
+param blockConfigurationFiles bool = false
+
+@description('Resource tags.')
+param tags object = {}
+
+// The start of every pattern: an optional scheme and host, and the first slash of the path.
+var start = '^(?:https?://[^/]+)?/'
+var anyFolder = '(?:[^?]*/)?'
+
+var scannerRules = [
+  {
+    // /.env, /.git/config, /.aws/credentials. Sign-in, passkeys and app links need /.well-known/.
+    name: 'BlockDotFiles'
+    pattern: '${start}${anyFolder}\\.[^/?]'
+    except: '${start}\\.well-known(?:[/?]|$)'
+  }
+  {
+    name: 'BlockScripts'
+    pattern: '${start}[^?]*\\.(?:php[^a-z]|(?:php|aspx|asp|jsp|cgi|axd)(?:[~/?;]|$))'
+    except: ''
+  }
+  {
+    name: 'BlockWordPress'
+    pattern: '${start}${anyFolder}wp-(?:admin|content|includes|json|login|config|cron|sitemap)'
+    except: ''
+  }
+]
+
+var configurationRules = [
+  {
+    name: 'BlockBackups'
+    pattern: '${start}[^?]*\\.(?:(?:sql|bak|zip|yml|yaml|ini|log|config|backup|tfstate)~?|(?:sql|tar)\\.gz)(?:\\?|$)'
+    except: ''
+  }
+  {
+    name: 'BlockConfigurationScripts'
+    pattern: '${start}${anyFolder}(?:(?:env|runtime|firebase)-config|config|env|settings|secrets|(?:gcp-)?credentials|service-account|appsettings(?:\\.[a-z]+)?)\\.js(?:on)?(?:\\?|$)'
+    except: ''
+  }
+]
+
+var rules = concat(scannerRules, blockConfigurationFiles ? configurationRules : [])
+
+resource profile 'Microsoft.Cdn/profiles@2025-04-15' existing = {
+  name: profileName
+}
+
+resource policy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@2025-03-01' = {
+  name: name
+  location: 'global'
+  sku: {
+    name: sku
+  }
+  tags: tags
+  properties: {
+    policySettings: {
+      enabledState: 'Enabled'
+      mode: mode
+    }
+    customRules: {
+      rules: [
+        for (rule, index) in rules: {
+          name: rule.name
+          priority: (index + 1) * 100
+          enabledState: 'Enabled'
+          ruleType: 'MatchRule'
+          action: 'Block'
+          matchConditions: concat(
+            [
+              {
+                matchVariable: 'RequestUri'
+                operator: 'RegEx'
+                negateCondition: false
+                matchValue: [rule.pattern]
+                transforms: ['UrlDecode', 'Lowercase']
+              }
+            ],
+            empty(rule.except)
+              ? []
+              : [
+                  {
+                    matchVariable: 'RequestUri'
+                    operator: 'RegEx'
+                    negateCondition: true
+                    matchValue: [rule.except]
+                    transforms: ['UrlDecode', 'Lowercase']
+                  }
+                ]
+          )
+        }
+      ]
+    }
+  }
+}
+
+resource securityPolicy 'Microsoft.Cdn/profiles/securityPolicies@2025-04-15' = {
+  parent: profile
+  name: name
+  properties: {
+    parameters: {
+      type: 'WebApplicationFirewall'
+      wafPolicy: {
+        id: policy.id
+      }
+      associations: [
+        {
+          domains: [
+            for domainId in domainIds: {
+              id: domainId
+            }
+          ]
+          patternsToMatch: ['/*']
+        }
+      ]
+    }
+  }
+}
+
+output id string = policy.id
+output securityPolicyId string = securityPolicy.id

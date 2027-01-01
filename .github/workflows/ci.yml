@@ -46,6 +46,11 @@ jobs:
             az bicep build --file "$file" --stdout > /dev/null
           done
 
+      - name: Check the firewall rules
+        run: |
+          set -euo pipefail
+          az bicep build --file modules/front-door-firewall.bicep --stdout | python3 scripts/test-firewall-rules.py
+
       - name: Validate example settings file
         run: az bicep build-params --file examples/main.bicepparam --stdout > /dev/null
 

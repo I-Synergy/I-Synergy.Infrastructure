@@ -23,6 +23,7 @@ modules/                    the library - one concern per file
   key-vault.bicep
   front-door-profile.bicep
   front-door-endpoint.bicep
+  front-door-firewall.bicep
   sql-server.bicep
   sql-database.bicep
   storage-account.bicep
@@ -31,6 +32,7 @@ scripts/publish-modules.ps1 build, publish, generate the registry-referencing en
 scripts/Test-Consumer.ps1   restore and build the published modules as a project would
 scripts/Set-VersionVariables.ps1 date-based version
 scripts/New-GitTag.ps1      create and push the release tag
+scripts/test-firewall-rules.py which addresses the firewall rules stop, and which must pass
 scripts/google-play-upload.py upload to Google Play, used by the shared Android workflows
 .github/workflows/ci.yml      build-only validation on every pull request and on main
 .github/workflows/release.yml date-based publish and tag on main
@@ -54,6 +56,7 @@ per-application resource and reference the shared ones by name.
 | `key-vault` | shared | Vault with RBAC, soft delete, purge protection and network rules |
 | `front-door-profile` | shared | Front Door profile, which carries the base fee |
 | `front-door-endpoint` | resource-specific | Endpoint, origin group, origins and route on a profile |
+| `front-door-firewall` | resource-specific | Firewall policy that stops scanners on a set of domains of a profile |
 | `storage-account` | resource-specific | Storage account and blob containers |
 | `sql-server` | shared (optional) | SQL server and its databases |
 | `sql-database` | resource-specific | Database on an existing SQL server |
@@ -85,6 +88,25 @@ module access 'br/shared:role-assignments:<version>' = {
 - Choose the smallest scope that works, and a resource group only when a release creates resources in it.
 - A role that was assigned by hand before makes the deployment fail with `RoleAssignmentExists`; remove that assignment first.
 - Taking a role out of the file does not take it away in Azure; remove the assignment there too.
+
+### Stopping scanners in Front Door
+
+`front-door-firewall` blocks addresses that only scanners ask for, before they reach the service. It uses custom rules, so the
+Standard SKU is enough.
+
+| Rule | Blocks | When |
+|---|---|---|
+| `BlockDotFiles` | `/.env`, `/.git/config` and every other name that starts with a dot, except `/.well-known/` | always |
+| `BlockScripts` | `.php`, `.aspx`, `.asp`, `.jsp`, `.cgi`, `.axd` | always |
+| `BlockWordPress` | `/wp-admin`, `/wp-content`, `/wp-json` and the like | always |
+| `BlockBackups` | `.sql`, `.bak`, `.zip`, `.yml`, `.yaml`, `.ini`, `.log`, `.config`, `.backup`, `.tfstate` | `blockConfigurationFiles` |
+| `BlockConfigurationScripts` | `/config.json`, `/env.js`, `/appsettings.json` and the like | `blockConfigurationFiles` |
+
+- **Leave `blockConfigurationFiles` off** for a site that serves such files itself. A Blazor WebAssembly app loads `/appsettings.json`.
+- Pass the endpoint and each custom domain: a rule only counts for the addresses in `domainIds`. A domain can be in one policy only.
+- It does not help when the service can be reached without Front Door. Limit the origin to the service tag
+  `AzureFrontDoor.Backend` and the id of your profile in the header `X-Azure-FDID`.
+- Add an example to `scripts/test-firewall-rules.py` with every change to a rule. CI runs it.
 
 Identity and authentication settings:
 
@@ -309,7 +331,7 @@ version adds it to the same release. Pass `commit` when the version was built fr
 - **Shared vs resource-specific is explicit.** Shared modules (`app-service-plan`,
   `container-app-environment`, `application-insights`, `key-vault`, `front-door-profile`) are
   deployed once per environment; resource-specific modules (`app-service-container`, `container-app`,
-  `container-app-job`, `front-door-endpoint`, `storage-account`, `sql-database`) are added per app.
+  `container-app-job`, `front-door-endpoint`, `front-door-firewall`, `storage-account`, `sql-database`) are added per app.
 - **Container App jobs support Manual and Schedule triggers.** An Event trigger needs consumer and
   scale configuration that belongs to the event source, so it is not guessed by the module.
 - **Optional collections stay null by default.** `appSettings`, `ipSecurityRestrictions` and
