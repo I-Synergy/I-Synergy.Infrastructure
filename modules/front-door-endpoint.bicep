@@ -135,13 +135,13 @@ resource origin 'Microsoft.Cdn/profiles/originGroups/origins@2025-04-15' = [
     name: originConfig.name
     properties: {
       hostName: originConfig.hostName
-      originHostHeader: empty(originConfig.originHostHeader) ? originConfig.hostName : originConfig.originHostHeader
-      priority: originConfig.priority ?? 1
-      weight: originConfig.weight ?? 1000
-      httpPort: originConfig.httpPort ?? 80
-      httpsPort: originConfig.httpsPort ?? 443
+      originHostHeader: empty(originConfig.?originHostHeader) ? originConfig.hostName : originConfig.originHostHeader
+      priority: originConfig.?priority ?? 1
+      weight: originConfig.?weight ?? 1000
+      httpPort: originConfig.?httpPort ?? 80
+      httpsPort: originConfig.?httpsPort ?? 443
       enabledState: 'Enabled'
-      enforceCertificateNameCheck: originConfig.enforceCertificateNameCheck ?? true
+      enforceCertificateNameCheck: originConfig.?enforceCertificateNameCheck ?? true
     }
   }
 ]
@@ -149,6 +149,10 @@ resource origin 'Microsoft.Cdn/profiles/originGroups/origins@2025-04-15' = [
 resource route 'Microsoft.Cdn/profiles/afdEndpoints/routes@2025-04-15' = {
   parent: endpoint
   name: routeName
+  // Azure refuses a route to an origin group that has no origin yet.
+  dependsOn: [
+    origin
+  ]
   properties: {
     originGroup: {
       id: originGroup.id
