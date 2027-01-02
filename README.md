@@ -99,9 +99,9 @@ Standard SKU is enough.
 | `BlockDotFiles` | `/.env`, `/.git/config` and every other name that starts with a dot, except `/.well-known/` | always |
 | `BlockScripts` | `.php`, `.aspx`, `.asp`, `.jsp`, `.cgi`, `.axd`, and WordPress: `/wp-admin`, `/wp-content`, `/wp-json` and the like | always |
 | `BlockServerTools` | `/actuator`, `/telescope/`, `/server-status` and other management pages | always |
-| `BlockConsoles` | `/console/`, `/graphql`, `/api/gql` | always |
 | `BlockBackups` | `.sql`, `.bak`, `.zip`, `.yml`, `.yaml`, `.ini`, `.log`, `.config`, `.backup`, `.tfstate` | `blockConfigurationFiles` |
 | `BlockConfigurationScripts` | `/config.json`, `/env.js`, `/appsettings.json` and the like | `blockConfigurationFiles` |
+| `BlockConsoles` | `/console/`, `/graphql`, `/api/gql` | `blockConfigurationFiles` |
 | `BlockSourceFiles` | `/package.json`, `/node_modules/`, `/requirements.txt`, `/www.git/config` and the like | `blockConfigurationFiles` |
 
 - Front Door accepts at most 5 regular expressions in one policy, and these rules use all 5. Other addresses go in a rule

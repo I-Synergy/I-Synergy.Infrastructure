@@ -38,7 +38,7 @@ param domainIds string[]
 ])
 param mode string = 'Prevention'
 
-@description('Also block backups and configuration files, such as /backup.zip, /web.config, /config.json and /appsettings.json. Leave it off for a site that serves those itself: a Blazor WebAssembly app loads /appsettings.json.')
+@description('Also block backups and configuration files, such as /backup.zip, /web.config, /config.json and /appsettings.json, source files such as /package.json, and consoles such as /graphql. Leave it off for a site that serves those itself: a Blazor WebAssembly app loads /appsettings.json.')
 param blockConfigurationFiles bool = false
 
 @description('Resource tags.')
@@ -76,14 +76,6 @@ var scannerRules = [
       '/ecp/'
     ]
   }
-  {
-    name: 'BlockConsoles'
-    texts: [
-      '/console/'
-      '/graphql'
-      '/api/gql'
-    ]
-  }
 ]
 
 var configurationRules = [
@@ -94,6 +86,15 @@ var configurationRules = [
   {
     name: 'BlockConfigurationScripts'
     pattern: '${start}${anyFolder}(?:(?:env|runtime|firebase)-config|config|env|settings|secrets|(?:gcp-)?credentials|service-account|appsettings(?:\\.[a-z]+)?)\\.js(?:on)?(?:\\?|$)'
+  }
+  {
+    // Only for services: a site with articles can have a page about GraphQL.
+    name: 'BlockConsoles'
+    texts: [
+      '/console/'
+      '/graphql'
+      '/api/gql'
+    ]
   }
   {
     name: 'BlockSourceFiles'
