@@ -25,6 +25,8 @@ STOPPED = {
                                   "/service-account.json", "/gcp-credentials.json", "/assets/env-config.js?v=1"],
     "BlockSourceFiles": ["/package.json", "/app/package-lock.json", "/bun.lock", "/Pipfile.lock", "/requirements.txt", "/go.sum",
                          "/node_modules/a.js", "/variables.tf", "/www.git/config", "/config/environments/staging.rb"],
+    "BlockSecretFiles": ["/kubeconfig", "/.kube/kubeconfig", "/privkey.pem", "/sftp-config.json", "/serviceAccountKey.json",
+                         "/firebase-adminsdk.json", "/terraform.tfvars"],
 }
 PASSED = [
     "/", "/.well-known", "/.well-known/openid-configuration", "/.well-known/jwks?x=1", "/robots.txt", "/sitemap.xml", "/sitemap.xml.gz",

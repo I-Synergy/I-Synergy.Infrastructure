@@ -103,9 +103,12 @@ Standard SKU is enough.
 | `BlockConfigurationScripts` | `/config.json`, `/env.js`, `/appsettings.json` and the like | `blockConfigurationFiles` |
 | `BlockConsoles` | `/console/`, `/graphql`, `/api/gql` | `blockConfigurationFiles` |
 | `BlockSourceFiles` | `/package.json`, `/node_modules/`, `/requirements.txt`, `/www.git/config` and the like | `blockConfigurationFiles` |
+| `BlockSecretFiles` | `/kubeconfig`, `/privkey.pem`, `/terraform.tfvars` and the like | `blockConfigurationFiles` |
+| `BlockPath1`, … | The whole paths that you list, on the hosts that you list, such as `/auth.json` | `blockedPaths` |
 
 - Front Door accepts at most 5 regular expressions in one policy, and these rules use all 5. Other addresses go in a rule
   with `texts`, which also looks at the query.
+- Use `blockedPaths` for an address that another site may serve, such as `/sitemap.xml`. `/auth` blocks neither `/auth/login` nor `/auth?x=1`.
 - **Leave `blockConfigurationFiles` off** for a site that serves such files itself. A Blazor WebAssembly app loads `/appsettings.json`.
 - Pass the endpoint and each custom domain: a rule only counts for the addresses in `domainIds`. A domain can be in one policy only.
 - It does not help when the service can be reached without Front Door. Limit the origin to the service tag
