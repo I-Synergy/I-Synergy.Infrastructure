@@ -43,13 +43,14 @@ param blockConfigurationFiles bool = false
 
 @description('Addresses to block on some hosts only, each as a whole path such as /auth.json. Everything below it, and the same path with a query, still passes.')
 param blockedPaths {
-  @description('Host names, lower case. They must belong to one of the domains above.')
+  @description('Path in lower case, with the first slash.')
+  path: string
+
+  @description('Host names in lower case. They must belong to one of the domains above.')
+  @minLength(1)
   @maxLength(4)
   hosts: string[]
-
-  @description('Paths, lower case, with the first slash.')
-  paths: string[]
-} = { hosts: [], paths: [] }
+}[] = []
 
 @description('Resource tags.')
 param tags object = {}
@@ -136,10 +137,13 @@ var configurationRules = [
 
 // One rule per path. Microsoft does not say whether the address holds the scheme, host and port, so each form is listed: at most 9 of the
 // 10 texts that a condition accepts.
-var pathRules = map(empty(blockedPaths.hosts) ? [] : blockedPaths.paths, (path, index) => {
+var pathRules = map(blockedPaths, (blocked, index) => {
   name: 'BlockPath${index + 1}'
-  hosts: blockedPaths.hosts
-  addresses: concat([path], flatten(map(blockedPaths.hosts, host => ['https://${host}${path}', 'https://${host}:443${path}'])))
+  hosts: blocked.hosts
+  addresses: concat(
+    [blocked.path],
+    flatten(map(blocked.hosts, host => ['https://${host}${blocked.path}', 'https://${host}:443${blocked.path}']))
+  )
 })
 
 var rules = concat(scannerRules, blockConfigurationFiles ? configurationRules : [], pathRules)

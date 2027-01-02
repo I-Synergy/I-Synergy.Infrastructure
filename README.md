@@ -104,7 +104,7 @@ Standard SKU is enough.
 | `BlockConsoles` | `/console/`, `/graphql`, `/api/gql` | `blockConfigurationFiles` |
 | `BlockSourceFiles` | `/package.json`, `/node_modules/`, `/requirements.txt`, `/www.git/config` and the like | `blockConfigurationFiles` |
 | `BlockSecretFiles` | `/kubeconfig`, `/privkey.pem`, `/terraform.tfvars` and the like | `blockConfigurationFiles` |
-| `BlockPath1`, … | The whole paths that you list, on the hosts that you list, such as `/auth.json` | `blockedPaths` |
+| `BlockPath1`, … | The whole paths that you list, such as `/auth.json`, each on its own hosts | `blockedPaths` |
 
 - Front Door accepts at most 5 regular expressions in one policy, and these rules use all 5. Other addresses go in a rule
   with `texts`, which also looks at the query.
