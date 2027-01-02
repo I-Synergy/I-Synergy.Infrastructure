@@ -3,9 +3,10 @@
 // Published to `br/<registry alias>:front-door-firewall:<version>`.
 //
 // Resource-specific: one policy for a set of domains that need the same rules. A domain can be in one policy only. It uses
-// custom rules, which the Standard SKU has too. A rule looks at the path and never at the query, because a sign-in carries other
+// custom rules, which the Standard SKU has too. A pattern looks at the path and never at the query, because a sign-in carries other
 // addresses in its query. It matches with and without the scheme and host in front of the path, after decoding and in lower case.
-// Front Door accepts at most 5 regular expressions in one policy, and all 5 are in use: extend a pattern instead of adding a rule.
+// Front Door accepts at most 5 regular expressions in one policy, and all 5 are in use. Other addresses go in a rule with `texts`, which
+// has no such limit: at most 10 lower-case texts per rule. Those look at the query too, so a text must be one that no real address holds.
 // scripts/test-firewall-rules.py holds the addresses that must be stopped and those that must pass.
 //
 // Deploy it in the resource group of the profile.
@@ -59,6 +60,30 @@ var scannerRules = [
     name: 'BlockScripts'
     pattern: '${start}(?:[^?]*\\.(?:php[^a-z]|(?:php|aspx|asp|jsp|cgi|axd)(?:[~/?;]|$))|${anyFolder}wp-(?:admin|content|includes|json|login|config|cron|sitemap))'
   }
+  {
+    // Management pages of frameworks and servers that we do not run.
+    name: 'BlockServerTools'
+    texts: [
+      '/actuator'
+      '/telescope/'
+      '/_ignition'
+      '/server-status'
+      '/v2/_catalog'
+      '/@vite'
+      '/login.action'
+      '/debug/default'
+      '/___proxy_subdomain'
+      '/ecp/'
+    ]
+  }
+  {
+    name: 'BlockConsoles'
+    texts: [
+      '/console/'
+      '/graphql'
+      '/api/gql'
+    ]
+  }
 ]
 
 var configurationRules = [
@@ -69,6 +94,21 @@ var configurationRules = [
   {
     name: 'BlockConfigurationScripts'
     pattern: '${start}${anyFolder}(?:(?:env|runtime|firebase)-config|config|env|settings|secrets|(?:gcp-)?credentials|service-account|appsettings(?:\\.[a-z]+)?)\\.js(?:on)?(?:\\?|$)'
+  }
+  {
+    name: 'BlockSourceFiles'
+    texts: [
+      '/package.json'
+      '/package-lock.json'
+      '/bun.lock'
+      '/pipfile.lock'
+      '/requirements.txt'
+      '/go.sum'
+      '/node_modules/'
+      '/variables.tf'
+      '.git/config'
+      '/config/environments/'
+    ]
   }
 ]
 
@@ -102,9 +142,9 @@ resource policy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@2025-
             [
               {
                 matchVariable: 'RequestUri'
-                operator: 'RegEx'
+                operator: contains(rule, 'texts') ? 'Contains' : 'RegEx'
                 negateCondition: false
-                matchValue: [rule.pattern]
+                matchValue: rule.?texts ?? [rule.?pattern]
                 transforms: ['UrlDecode', 'Lowercase']
               }
             ],
