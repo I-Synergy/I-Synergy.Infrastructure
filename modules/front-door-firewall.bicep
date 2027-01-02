@@ -41,6 +41,17 @@ param mode string = 'Prevention'
 @description('Also block backups and configuration files, such as /backup.zip, /web.config, /config.json and /appsettings.json, source files such as /package.json, and consoles such as /graphql. Leave it off for a site that serves those itself: a Blazor WebAssembly app loads /appsettings.json.')
 param blockConfigurationFiles bool = false
 
+@description('Addresses to block on some hosts only, each as a whole path such as /auth.json. Everything below it, and the same path with a query, still passes.')
+param blockedPaths {
+  @description('Path in lower case, with the first slash.')
+  path: string
+
+  @description('Host names in lower case. They must belong to one of the domains above.')
+  @minLength(1)
+  @maxLength(4)
+  hosts: string[]
+}[] = []
+
 @description('Resource tags.')
 param tags object = {}
 
@@ -111,9 +122,31 @@ var configurationRules = [
       '/config/environments/'
     ]
   }
+  {
+    name: 'BlockSecretFiles'
+    texts: [
+      '/kubeconfig'
+      '/privkey.pem'
+      '/sftp-config.json'
+      '/serviceaccountkey.json'
+      '/firebase-adminsdk'
+      '/terraform.tfvars'
+    ]
+  }
 ]
 
-var rules = concat(scannerRules, blockConfigurationFiles ? configurationRules : [])
+// One rule per path. Microsoft does not say whether the address holds the scheme, host and port, so each form is listed: at most 9 of the
+// 10 texts that a condition accepts.
+var pathRules = map(blockedPaths, (blocked, index) => {
+  name: 'BlockPath${index + 1}'
+  hosts: blocked.hosts
+  addresses: concat(
+    [blocked.path],
+    flatten(map(blocked.hosts, host => ['https://${host}${blocked.path}', 'https://${host}:443${blocked.path}']))
+  )
+})
+
+var rules = concat(scannerRules, blockConfigurationFiles ? configurationRules : [], pathRules)
 
 resource profile 'Microsoft.Cdn/profiles@2025-04-15' existing = {
   name: profileName
@@ -143,9 +176,9 @@ resource policy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@2025-
             [
               {
                 matchVariable: 'RequestUri'
-                operator: contains(rule, 'texts') ? 'Contains' : 'RegEx'
+                operator: contains(rule, 'addresses') ? 'Equal' : contains(rule, 'texts') ? 'Contains' : 'RegEx'
                 negateCondition: false
-                matchValue: rule.?texts ?? [rule.?pattern]
+                matchValue: rule.?addresses ?? rule.?texts ?? [rule.?pattern]
                 transforms: ['UrlDecode', 'Lowercase']
               }
             ],
@@ -158,6 +191,18 @@ resource policy 'Microsoft.Network/FrontDoorWebApplicationFirewallPolicies@2025-
                     negateCondition: true
                     matchValue: [rule.?except]
                     transforms: ['UrlDecode', 'Lowercase']
+                  }
+                ],
+            !contains(rule, 'hosts')
+              ? []
+              : [
+                  {
+                    matchVariable: 'RequestHeader'
+                    selector: 'Host'
+                    operator: 'Equal'
+                    negateCondition: false
+                    matchValue: rule.?hosts
+                    transforms: ['Lowercase']
                   }
                 ]
           )
